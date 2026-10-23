@@ -1,6 +1,10 @@
-# Grad-LLM-Honeypot
+# Aegis_Trap
 
-An SSH honeypot powered by LLM to simulate and interact with attackers.
+An AI-assisted SSH honeypot. Every response the attacker sees comes from deterministic code; AI is used only to observe and report.
+
+Based on Grad-LLM-Honeypot (MIT License), used with permission.
+
+> **Note:** the setup and architecture sections below still describe the original LLM-based pipeline and are out of date.
 
 ## Setup Instructions
 
