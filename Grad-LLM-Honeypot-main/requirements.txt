@@ -1,11 +1,5 @@
-# Core runtime dependencies for the LLM SSH honeypot.
-#
-# For GPU-accelerated inference, install llama-cpp-python separately with the
-# appropriate CMAKE_ARGS backend (CUDA / ROCm / Vulkan) BEFORE running this file.
-# See the README "Install Dependencies" section. The CPU build is installed by default.
+# Core runtime dependencies for the SSH honeypot.
+# All attacker-facing responses are deterministic; no local model is loaded.
 
-llama-cpp-python   # local GGUF inference (Qwen2.5-1.5B honeypot model)
-huggingface-hub    # downloads the fine-tuned model from Hugging Face
 paramiko           # SSH server implementation
-rank_bm25          # BM25 RAG retrieval over the dataset examples
-boto3              # AWS Bedrock post-session analyst reports (optional)
+boto3              # AWS Bedrock post-session analyst reports (optional; to be moved off the honeypot host)

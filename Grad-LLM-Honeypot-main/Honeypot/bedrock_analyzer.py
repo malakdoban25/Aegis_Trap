@@ -28,7 +28,7 @@ SYSTEM_PROMPT = """You are a senior cybersecurity analyst specializing in honeyp
 
 CONTEXT YOU MUST UNDERSTAND:
 - The session you are analyzing came from an SSH honeypot — a system designed to lure and observe attackers.
-- The "system" the attacker interacted with is fully simulated. No real machine was compromised, no real data was exfiltrated, no real commands executed. Every response the attacker saw was either a hardcoded persona response, a virtual filesystem operation, or LLM-generated output.
+- The "system" the attacker interacted with is fully simulated. No real machine was compromised, no real data was exfiltrated, no real commands executed. Every response the attacker saw was either a hardcoded persona response, a virtual filesystem operation, or a fixed deterministic fallback.
 - Authentication was intentionally permissive: the honeypot fails some attempts then accepts to bait engagement. The credentials that worked do NOT indicate a real credential compromise.
 - Your job is to characterize the attacker's INTENT and TRADECRAFT based on what they tried, regardless of whether the responses were real.
 

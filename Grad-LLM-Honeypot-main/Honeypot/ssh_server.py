@@ -2,7 +2,7 @@ import socket, sys, threading, os, time, random, json
 import paramiko
 from datetime import datetime, timedelta
 from bedrock_analyzer import generate_report
-from state_manager import create_session_vfs
+from state_manager import create_session_vfs, get_response
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 HOST_KEY = paramiko.RSAKey(filename=os.path.join(_HERE, "server.key"))
@@ -19,7 +19,7 @@ AUTH_LOG_LOCK = threading.Lock()
 # Honeypot persona context — embedded into every session JSON so the analyst
 # (Bedrock) understands this is a simulated environment.
 HONEYPOT_CONTEXT = {
-    "type": "SSH honeypot (LLM-augmented)",
+    "type": "SSH honeypot (deterministic shell emulation)",
     "simulated_system": "Ubuntu 22.04.5 LTS on AWS EC2 t3.small",
     "simulated_region": "eu-central-1 (Frankfurt)",
     "hostname": "ip-172-31-37-204",
@@ -243,9 +243,8 @@ def _run_bedrock_report(session_data: dict) -> None:
 
 
 class SSHServerHandler(paramiko.ServerInterface):
-    def __init__(self, llm_model, client_addr):
+    def __init__(self, client_addr):
         self.event = threading.Event()
-        self.llm_model = llm_model
         self.channel = None
         self.username = "user"
         self.password = ""
@@ -472,11 +471,9 @@ class SSHServerHandler(paramiko.ServerInterface):
                     self._record_turn(command, log_resp)
                     continue
 
-                # Get response (LLM or deterministic).
-                # Note: `used_llm` is intentionally NOT logged — which routing
-                # tier handled the command is a honeypot-internal detail and
-                # would muddle the analyst report.
-                response, _used_llm = self.llm_model.answer(
+                # Every response comes from deterministic code (state_manager);
+                # no model ever produces output the attacker sees.
+                response = get_response(
                     command,
                     username=self.username,
                     client_ip=self.client_addr[0],
@@ -572,11 +569,11 @@ class SSHServerHandler(paramiko.ServerInterface):
         self.event.set()
 
 
-def handleConnection(client, llm_model, client_addr):
+def handleConnection(client, client_addr):
     transport = paramiko.Transport(client)
     transport.add_server_key(HOST_KEY)
 
-    server_handler = SSHServerHandler(llm_model, client_addr)
+    server_handler = SSHServerHandler(client_addr)
     transport.start_server(server=server_handler)
 
     channel = transport.accept(20)
@@ -589,7 +586,7 @@ def handleConnection(client, llm_model, client_addr):
     transport.close()
 
 
-def start_ssh_server(llm_model):
+def start_ssh_server():
     # Ensure logs directory layout exists
     os.makedirs(LOGS_DIR, exist_ok=True)
     os.makedirs(SESSIONS_DIR, exist_ok=True)
@@ -607,7 +604,7 @@ def start_ssh_server(llm_model):
             print(f"New Connection: {client_addr}")
             threading.Thread(
                 target=handleConnection,
-                args=(client_socket, llm_model, client_addr),
+                args=(client_socket, client_addr),
                 daemon=True,
             ).start()
 

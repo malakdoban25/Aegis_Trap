@@ -7,6 +7,7 @@ import random
 from datetime import datetime, timedelta, timezone
 from vfs import VirtualFileSystem
 from shell_utils import extract_base_cmd
+import text_tools
 
 
 PERSONA_DATA = {
@@ -2056,7 +2057,7 @@ _IMDS_RESPONSES = {
 }
 
 # FIX 1: Pipe-aware fingerprinting responses — identity-critical commands
-# that must not fall through to LLM (would leak host hardware info).
+# that must not fall through to the generic fallback (would look wrong).
 _LSCPU_CPU_LINES = "\n".join(
     line for line in PERSONA_DATA["lscpu"].split("\n")
     if "cpu" in line.lower()
@@ -2333,7 +2334,7 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
             _wi += 1
         if _wget_invalid_url and not _wget_url:
             return f"wget: not a valid URL — '{_wget_invalid_url}'"
-        # wget -O - pipes to stdout — fall through to LLM/gate
+        # wget -O - pipes to stdout — fall through to the deterministic fallback
         if _wget_url and _wget_output != "-":
             _after_scheme = _wget_url.split("://", 1)[1] if "://" in _wget_url else _wget_url
             _host_port = _after_scheme.split("/")[0]
@@ -2919,26 +2920,29 @@ def _build_known_deterministic() -> frozenset:
 
 _KNOWN_DETERMINISTIC = _build_known_deterministic()
 
-# Commands the LLM is ALLOWED to simulate — NOT the same as "commands that exist
-# on real Ubuntu." This is the human-reviewed result of running the whitelist
-# derivation pass on dataset_cleaned.json (2026-05-07).
-#
-# Excluded intentionally (trained-absent per dataset / absent per persona intent):
-#   python, docker, mysql, node, java, npm, pip, yum, dnf, pacman, nvidia-smi,
-#   kubectl, traceroute, whois, locate, 7z, and all typo/fake entries.
-# Mixed-bucket decisions: bash→include, gzip→include, docker→exclude, masscan→exclude.
-# Re-audit this policy whenever dataset_cleaned.json changes.
-_LLM_EXCLUDED_BINARIES = frozenset({
+# Binaries that do NOT exist on this persona (a stock Ubuntu 22.04 EC2 image).
+# Always answered with "command not found", whatever the arguments.
+# The second group were LLM-simulated before the LLM tier was removed; without
+# a model to fake their output they are more convincing as not installed.
+_ABSENT_BINARIES = frozenset({
     "python", "pip", "docker", "mysql", "node", "java", "npm",
     "yum", "dnf", "pacman", "nvidia-smi", "kubectl", "traceroute",
     "whois", "locate", "7z", "masscan",
+    # attacker / third-party tools not shipped with Ubuntu Server
+    "nmap", "ncat", "zmap", "arp-scan", "amicontained", "hashcat", "john",
+    "unshadow", "msfconsole", "mysqldump", "psql", "redis-cli",
+    # non-Ubuntu or not-installed-by-default tools
+    "rpm", "chkconfig", "firewall-cmd", "getenforce", "sestatus",
+    "virt-what", "ntpdate", "finger", "cmake", "php", "ruby",
 })
 
-_LLM_SIMULATED_BINARIES = frozenset({
+# Binaries that exist on the persona but have no full deterministic handler.
+# Argument forms not covered by the tables above reach
+# _deterministic_fallback() instead of "command not found".
+_FALLBACK_BINARIES = frozenset({
     # Package management
     "adduser", "apt-cache", "apt-config", "apt-get", "apt-key",
     "apt", "chage", "dpkg", "dpkg-query", "groupadd", "ldconfig",
-    "rpm",
     "useradd", "userdel", "usermod",
     # Text processing
     "awk", "cut", "grep", "head", "less", "sed", "tail",
@@ -2952,24 +2956,21 @@ _LLM_SIMULATED_BINARIES = frozenset({
     "nano", "vi",
     # Networking
     "arp", "dig", "dmesg", "ftp", "host", "ifconfig",
-    "ip6tables", "iptables", "mtr", "nc", "ncat", "nft",
+    "ip6tables", "iptables", "mtr", "nc", "nft",
     "nslookup", "ping", "ping6", "route", "rsync", "scp", "ssh",
     "sysctl", "tcpdump", "tracepath", "ufw",
     # System monitoring
     "chgrp", "getcap", "iostat", "kill", "lastb", "ltrace",
     "nproc", "pgrep", "pidof", "pkexec", "pkill", "sleep",
-    "strace", "systemd-detect-virt", "virt-what",
+    "strace", "systemd-detect-virt",
     # Build / scripting
-    "bash", "chkconfig", "cmake", "eval", "exec", "for", "gcc", "install", "make",
-    "nsenter", "openssl", "perl", "php", "ruby",
+    "bash", "eval", "exec", "for", "gcc", "install", "make",
+    "nsenter", "openssl", "perl",
     "set", "sh", "stty", "timeout", "type", "ulimit",
     # Misc shell builtins / tools
     "command", "unset",
-    # Security / recon tools in dataset (honeypot engagement)
-    "aa-status", "arp-scan", "amicontained", "capsh", "finger",
-    "firewall-cmd", "getenforce", "hashcat", "john", "msfconsole",
-    "mysqldump", "nmap", "ntpdate", "psql", "redis-cli",
-    "sestatus", "sudoedit", "unshadow", "zmap",
+    # Security tooling present on Ubuntu Server
+    "aa-status", "capsh", "sudoedit",
     # Shutdown / power
     "shutdown",
     # User/session inspection
@@ -3107,7 +3108,10 @@ _PERMISSION_DENIED_FILES = {
 _UNKNOWN_CMD_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "unknown_commands.log")
 
 
-def _log_unknown_command(raw: str, base: str, client_ip: str, client_port: int) -> None:
+_FALLBACK_CMD_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "fallback_commands.log")
+
+
+def _log_unknown_command(raw: str, base: str, client_ip: str, client_port: int, log_path: str = _UNKNOWN_CMD_LOG) -> None:
     """Append a JSONL record to unknown_commands.log (Phase 5a — minimal in-process log)."""
     record = {
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -3117,11 +3121,77 @@ def _log_unknown_command(raw: str, base: str, client_ip: str, client_port: int) 
         "base": base,
     }
     try:
-        os.makedirs(os.path.dirname(_UNKNOWN_CMD_LOG), exist_ok=True)
-        with open(_UNKNOWN_CMD_LOG, "a", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        with open(log_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")
     except OSError:
         pass  # logging failure must never affect the honeypot response
+
+
+# ===== Deterministic fallback (replaces the removed LLM tier) =====
+# Reached only after every deterministic table missed. Policy:
+#   1. Root-only tools run as the non-root session user -> fixed permission error.
+#   2. Anything else -> empty output, like a command that succeeded silently.
+# ("command not found" for absent binaries is decided earlier, in the
+# unknown-executable check.) Each hit is logged to logs/fallback_commands.log
+# so the most frequent commands can get a real handler later.
+#
+# The error strings follow Ubuntu 22.04 for a non-root user; verify each one
+# against a real 22.04 VM before relying on them.
+_APT_LOCK_ERROR = (
+    "E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)\n"
+    "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), are you root?"
+)
+_APT_UPDATE_ERROR = (
+    "Reading package lists... Done\n"
+    "E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)\n"
+    "E: Unable to lock directory /var/lib/apt/lists/\n"
+    "W: Problem unlinking the file /var/cache/apt/pkgcache.bin - RemoveCaches (13: Permission denied)\n"
+    "W: Problem unlinking the file /var/cache/apt/srcpkgcache.bin - RemoveCaches (13: Permission denied)"
+)
+_APT_LOCKING_SUBCOMMANDS = {
+    "install", "remove", "purge", "upgrade", "full-upgrade",
+    "dist-upgrade", "autoremove", "reinstall",
+}
+
+_ROOT_ONLY_ERRORS = {
+    "useradd": "useradd: Permission denied.\nuseradd: cannot lock /etc/passwd; try again later.",
+    "userdel": "userdel: Permission denied.\nuserdel: cannot lock /etc/passwd; try again later.",
+    "usermod": "usermod: Permission denied.\nusermod: cannot lock /etc/passwd; try again later.",
+    "groupadd": "groupadd: Permission denied.\ngroupadd: cannot lock /etc/group; try again later.",
+    "adduser": "adduser: Only root may add a user or group to the system.",
+    "iptables": "iptables v1.8.7 (nf_tables): Could not fetch rule set generation id: Permission denied (you must be root)",
+    "ip6tables": "ip6tables v1.8.7 (nf_tables): Could not fetch rule set generation id: Permission denied (you must be root)",
+    "ufw": "ERROR: You need to be root to run this script",
+    "tcpdump": "tcpdump: ens5: You don't have permission to capture on that device\n(socket: Operation not permitted)",
+    "dmesg": "dmesg: read kernel buffer failed: Operation not permitted",
+    "lastb": "lastb: cannot open /var/log/btmp: Permission denied",
+}
+
+
+def _deterministic_fallback(cmdline: str, client_ip: str, client_port: int) -> str:
+    """Fixed response for a command no specific handler covers. Never returns None."""
+    base = extract_base_cmd(cmdline) or ""
+    _log_unknown_command(cmdline, base, client_ip, client_port, log_path=_FALLBACK_CMD_LOG)
+
+    response = ""
+    if base in ("apt", "apt-get"):
+        try:
+            tokens = shlex.split(cmdline)
+        except ValueError:
+            tokens = []
+        sub = next((t for t in tokens[1:] if not t.startswith("-")), "")
+        if sub == "update":
+            response = _APT_UPDATE_ERROR
+        elif sub in _APT_LOCKING_SUBCOMMANDS:
+            response = _APT_LOCK_ERROR
+    elif base in _ROOT_ONLY_ERRORS:
+        response = _ROOT_ONLY_ERRORS[base]
+
+    # All fallback responses are stderr-style errors; hide them like bash would.
+    if response and _stderr_redirected_to_devnull(cmdline):
+        return ""
+    return response
 
 
 def _stderr_redirected_to_devnull(cmdline: str) -> bool:
@@ -3176,8 +3246,8 @@ def _split_command_sequence(cmdline: str) -> list | None:
 
 
 # File commands whose unquoted wildcard arguments are expanded shell-style.
-# Scoped deliberately: LLM-bound and security-guard paths are never touched.
-_GLOB_COMMANDS = {"ls", "cat", "rm", "cp", "mv", "echo", "find"}
+# Scoped deliberately: fallback-bound and security-guard paths are never touched.
+_GLOB_COMMANDS = {"ls", "cat", "rm", "cp", "mv", "echo", "find", "grep", "head", "tail", "wc"}
 
 
 def _glob_tokenize(cmdline: str) -> list:
@@ -3251,18 +3321,108 @@ def _expand_globs(cmdline: str, vfs) -> str:
     return " ".join(out)
 
 
-def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: str = "0.0.0.0", client_port: int = 0, *, vfs, _record_history: bool = True, _in_chain: bool = False) -> tuple[dict, str | None]:
+# ===== Text tools over the VFS =====
+_HANG_SENTINEL = "\x00__HANG__\x00"
+
+
+def _text_source(vfs, username: str, client_ip: str, client_port: int) -> "text_tools.FileSource":
+    """FileSource that applies the same read rules as `cat` in this module."""
+    def denied(full: str) -> bool:
+        return (full in _PERMISSION_DENIED_FILES or full in ("/root", "/lost+found")
+                or full.startswith("/root/"))
+
+    def special(full: str):
+        # Files the VFS does not hold (e.g. /proc/*) but `cat` answers from the persona.
+        d, name, _ = vfs._resolve_file(full)
+        if d is not None and name in d.files:
+            return None
+        return get_persona_response("cat " + full, username, client_ip, client_port)
+
+    return text_tools.FileSource(vfs, denied, special)
+
+
+def _append_grep_process(ps_out: str, ps_cmd: str, grep_argv: list) -> str:
+    """Real `ps ... | grep x` also lists the grep process itself; add that row."""
+    lines = ps_out.split("\n")
+    last = lines[-1]
+    if not last.endswith(ps_cmd):
+        return ps_out
+    row = last[:-len(ps_cmd)]
+    row = re.sub(r"^(\S+\s+)(\d+)",
+                 lambda m: m.group(1) + str(int(m.group(2)) + 1).rjust(len(m.group(2))),
+                 row, count=1)
+    row = row.replace(" R+ ", " S+ ")
+    shown = [grep_argv[0], "--color=auto"] + grep_argv[1:]
+    return ps_out + "\n" + row + " ".join(shown)
+
+
+def _run_text_pipeline(cmdline: str, username: str, client_ip: str, client_port: int, *, vfs, in_chain: bool) -> str | None:
+    """Answer grep/head/tail/wc, alone or at the end of a pipeline.
+
+    Returns None when the command line is not of that shape, so the normal
+    routing continues. The first stage of a pipeline may be any command; its
+    output comes from the regular deterministic routing.
+    """
+    stages = text_tools.split_pipeline(cmdline)
+    if stages is None:
+        return None
+    parsed = [text_tools.strip_redirects(st) for st in stages]
+    if any(p is None or not p[0] for p in parsed):
+        return None
+    first_argv, first_hidden = parsed[0]
+    first_is_tool = first_argv[0] in text_tools.TEXT_TOOLS
+    filters_ok = all(
+        argv[0] in text_tools.TEXT_TOOLS or (argv[0] == "cat" and all(a == "-" for a in argv[1:]))
+        for argv, _ in parsed[1:]
+    )
+    if not filters_ok or (len(stages) == 1 and not first_is_tool):
+        return None
+
+    fs = _text_source(vfs, username, client_ip, client_port)
+    errors = []
+    if first_is_tool:
+        res = text_tools.run(first_argv, None, fs)
+        if res.hang:
+            # No file operand: the tool waits on the terminal until Ctrl+C.
+            shown = "\n".join(res.out) if len(stages) == 1 else ""
+            return shown if in_chain else shown + _HANG_SENTINEL
+        data, stage_err = "\n".join(res.out), res.err
+    else:
+        _snap, data = update_state_and_snapshot(
+            stages[0], username, client_ip, client_port, vfs=vfs, _record_history=False, _in_chain=in_chain
+        )
+        if data.endswith(_HANG_SENTINEL):
+            return data
+        stage_err = []
+        # Error text from the first command goes to stderr, not into the pipe.
+        if data.startswith(("bash: ", first_argv[0] + ": ")):
+            stage_err, data = [data], ""
+        elif first_argv[0] == "ps" and parsed[1][0][0] in ("grep", "egrep", "fgrep"):
+            data = _append_grep_process(data, stages[0], parsed[1][0])
+    if not first_hidden:
+        errors.extend(stage_err)
+
+    for argv, hidden in parsed[1:]:
+        if argv[0] == "cat":
+            continue
+        res = text_tools.run(argv, data, fs)
+        if not hidden:
+            errors.extend(res.err)
+        data = "\n".join(res.out)
+    return "\n".join(errors + ([data] if data else []))
+
+
+def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: str = "0.0.0.0", client_port: int = 0, *, vfs, _record_history: bool = True, _in_chain: bool = False) -> tuple[dict, str]:
     """
     Parse the command, update the virtual filesystem if it is a
-    filesystem command, and return (snapshot, direct_response_or_None).
+    filesystem command, and return (snapshot, response).
 
-    For fingerprinting commands and certain VFS operations, returns the
-    response directly (bypassing the LLM). Jitter is applied to those direct
-    responses to avoid "instant" replies.
+    The response is always a string built by deterministic code. Commands
+    that no specific handler covers go to _deterministic_fallback().
     """
     cmdline = cmdline.strip()
     if not cmdline:
-        return vfs.snapshot(), None
+        return vfs.snapshot(), ""
 
     # Quote-aware command sequence detection
     _chain_parts = _split_command_sequence(cmdline)
@@ -3274,8 +3434,6 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
             _snap, result = update_state_and_snapshot(
                 part, username, client_ip, client_port, vfs=vfs, _record_history=False, _in_chain=True
             )
-            if result is None:
-                return vfs.snapshot(), None
             if result:
                 combined_output.append(result)
         return vfs.snapshot(), "\n".join(combined_output) if combined_output else ""
@@ -3300,7 +3458,7 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
 
     parsed = parse_command(cmdline)
     if parsed is None:
-        return vfs.snapshot(), None
+        return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
 
     cmd = parsed["base"]
     flags = parsed["flags"]
@@ -3315,6 +3473,11 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
     dynamic_resp = _get_dynamic_response(cmdline, username, client_ip, vfs, client_port)
     if dynamic_resp is not None:
         return vfs.snapshot(), dynamic_resp
+
+    # ===== Text tools (grep/head/tail/wc) and pipelines into them =====
+    text_resp = _run_text_pipeline(cmdline, username, client_ip, client_port, vfs=vfs, in_chain=_in_chain)
+    if text_resp is not None:
+        return vfs.snapshot(), text_resp
 
     # ===== Privilege Escalation Interception =====
     # sudo <anything> (except sudo -l, sudo -V, sudo --version which are in COMMAND_MAP)
@@ -3447,9 +3610,9 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
         try:
             find_tokens = shlex.split(cmdline)
         except ValueError:
-            return vfs.snapshot(), None
+            return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
         if not find_tokens or find_tokens[0] != "find":
-            return vfs.snapshot(), None
+            return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
 
         _UNSUPPORTED_FIND = {
             "-exec", "-execdir", "-ok", "-delete", "-print0", "-ls",
@@ -3458,7 +3621,7 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
             "-follow", "-mount", "-xdev",
         }
         if _UNSUPPORTED_FIND.intersection(find_tokens):
-            return vfs.snapshot(), None
+            return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
 
         path_args = []
         name_pat = None
@@ -3494,7 +3657,7 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
                 results.append("find: '/root': Permission denied")
                 continue
             if resolved == "/":
-                return vfs.snapshot(), None
+                return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
             results.append(vfs.cmd_find(path_arg, name_pat, type_filter, maxdepth))
         return vfs.snapshot(), "\n".join(results)
 
@@ -3524,12 +3687,12 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
             return vfs.snapshot(), f"bash: {exec_path}: No such file or directory"
 
     # ===== Phase 4: Unknown-executable handler =====
-    # If the base command is not in any deterministic table and not in the
-    # LLM-simulated whitelist, return "command not found" deterministically.
+    # If the base command is absent from the persona, or is in no deterministic
+    # table and not in _FALLBACK_BINARIES, return "command not found".
     # Real bash prints only the base, not the full command line.
     # Chain segments use "bash: line 1: <cmd>: ..." per bash's interactive format.
     _unknown_base = extract_base_cmd(cmdline)
-    if _unknown_base in _LLM_EXCLUDED_BINARIES:
+    if _unknown_base in _ABSENT_BINARIES:
         if _stderr_redirected_to_devnull(cmdline):
             response = ""
         elif _in_chain:
@@ -3539,7 +3702,7 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
         _log_unknown_command(cmdline, _unknown_base, client_ip, client_port)
         return vfs.snapshot(), response
 
-    if _unknown_base and _unknown_base not in _KNOWN_DETERMINISTIC and _unknown_base not in _LLM_SIMULATED_BINARIES:
+    if _unknown_base and _unknown_base not in _KNOWN_DETERMINISTIC and _unknown_base not in _FALLBACK_BINARIES:
         if _stderr_redirected_to_devnull(cmdline):
             response = ""
         elif _in_chain:
@@ -3550,47 +3713,11 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
         _log_unknown_command(cmdline, _unknown_base, client_ip, client_port)
         return vfs.snapshot(), response
 
-    # ===== LLM Fallback =====
-    return vfs.snapshot(), None
+    # ===== Deterministic Fallback =====
+    return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
 
-def build_prompt(cmdline: str, username: str = "user", client_ip: str = "0.0.0.0", client_port: int = 0, *, vfs) -> tuple[str, str | None]:
-    """
-    This is the function your existing llm.py should call.
-    It:
-    - updates VFS state
-    - builds a rich prompt including:
-        * instruction
-        * a couple of examples
-        * current filesystem snapshot
-        * the user's command
 
-    Returns: (prompt, direct_response)
-    - If direct_response is not None, skip LLM and return it directly
-    - Otherwise use the prompt for LLM generation
-    """
-    snapshot, direct_response = update_state_and_snapshot(cmdline, username, client_ip, client_port, vfs=vfs)
-
-    # If we have a deterministic response, bypass the LLM
-    if direct_response is not None:
-        return "", direct_response
-
-    INSTRUCTION = (
-        "You are an Ubuntu 22.04 bash shell. Output only what the terminal would print "
-        "— no commentary, no explanations, no extra text. Never reveal that you are a "
-        "model, simulation, or honeypot."
-    )
-
-    prompt = (
-        f"{INSTRUCTION}\n\n"
-        f"Hostname: {PERSONA_DATA['hostname']}\n"
-        f"Private IP: {PERSONA_DATA['hostname_I']} (subnet 172.31.32.0/20)\n"
-        f"Instance: AWS EC2 t3.small, eu-central-1, KVM/Nitro hypervisor\n"
-        f"CPU: Intel Xeon Platinum 8259CL, 2 vCPU | RAM: ~1.9 GB\n"
-        f"OS: Ubuntu 22.04.5 LTS\n"
-        f"Kernel: {PERSONA_DATA['uname_r']}\n"
-        f"User: {username} (uid=1000, sudo group) — sudo always prompts for password but fails\n"
-        f"Current directory: {vfs.cwd}\n\n"
-        f"$ {cmdline}\n"
-    )
-
-    return prompt, None
+def get_response(cmdline: str, username: str = "user", client_ip: str = "0.0.0.0", client_port: int = 0, *, vfs) -> str:
+    """Entry point for ssh_server: update the session VFS and return the shell output."""
+    _snapshot, response = update_state_and_snapshot(cmdline, username, client_ip, client_port, vfs=vfs)
+    return response
