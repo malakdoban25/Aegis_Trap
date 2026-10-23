@@ -1,0 +1,23 @@
+# Virtual environments (ignore any location)
+.venv/
+venv/
+env/
+**/.venv/
+**/venv/
+**/env/
+.python-version
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Logs
+logs/
+*.log
+
+# SSH host key (do not commit)
+server.key
+server.key.pub
+
+# Graphify output cache
+graphify-out/cache/
