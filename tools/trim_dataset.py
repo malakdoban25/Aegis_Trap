@@ -34,7 +34,7 @@ DATASET_PATH = os.path.join(ROOT, "dataset_cleaned.json")
 
 # Families whose behaviour is written from the real tool's rules rather than
 # copied row by row (their dataset rows were checked while writing them).
-IMPLEMENTED_FAMILIES = {"curl", "systemctl", "service"}
+IMPLEMENTED_FAMILIES = {"curl", "systemctl", "service", "kill", "pgrep", "pkill", "pidof", "netstat", "ss"}
 
 # Agreed with Malak on 2026-10-24: rarely used by attackers on SSH honeypots.
 DROP_FAMILIES = {

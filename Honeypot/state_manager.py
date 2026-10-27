@@ -1528,6 +1528,7 @@ def _fmt_ps_aux(username):
         f"root         376  0.0  0.1  15420  7236 ?        Ss   {boot_str}   0:00 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\n"
         f"root         382  0.0  0.0   6816  3020 ?        Ss   {boot_str}   0:01 /usr/sbin/cron -f -P\n"
         f"root         388  0.0  0.0   5600  1720 tty1     Ss+  {boot_str}   0:00 /sbin/agetty -o -p -- \\u --noclear tty1 linux\n"
+        f"systemd+     401  0.0  0.3  25528 12340 ?        Ss   {boot_str}   0:02 /lib/systemd/systemd-resolved\n"
         f"root         501  0.0  0.2  16796  9460 ?        Ss   {login_str}   0:00 sshd: {username} [priv]\n"
         f"{username:<8s}     538  0.0  0.1  17048  6384 ?        S    {login_str}   0:00 sshd: {username}@pts/0\n"
         f"{username:<8s}     539  0.0  0.1   8392  5248 pts/0    Ss   {login_str}   0:00 -bash\n"
@@ -1553,6 +1554,7 @@ def _fmt_ps_ef(username):
         f"root         376       1  0 {boot_str} ?        00:00:00 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\n"
         f"root         382       1  0 {boot_str} ?        00:00:01 /usr/sbin/cron -f -P\n"
         f"root         388       1  0 {boot_str} tty1     00:00:00 /sbin/agetty -o -p -- \\u --noclear tty1 linux\n"
+        f"systemd+     401       1  0 {boot_str} ?        00:00:02 /lib/systemd/systemd-resolved\n"
         f"root         501     376  0 {login_str} ?        00:00:00 sshd: {username} [priv]\n"
         f"{username:<8s}     538     501  0 {login_str} ?        00:00:00 sshd: {username}@pts/0\n"
         f"{username:<8s}     539     538  0 {login_str} pts/0    00:00:00 -bash\n"
@@ -1589,7 +1591,8 @@ def _fmt_ps_forest(username):
         f"{username:<8s}     539  0.0  0.1   8392  5248 pts/0    Ss   {login_str}   0:00  |           \\_ -bash\n"
         f"{username:<8s}     612  0.0  0.0  10072  3312 pts/0    R+   {login_str}   0:00  |               \\_ ps aux --forest\n"
         f"root         382  0.0  0.0   6816  3020 ?        Ss   {boot_str}   0:01  \\_ /usr/sbin/cron -f -P\n"
-        f"root         388  0.0  0.0   5600  1720 tty1     Ss+  {boot_str}   0:00  \\_ /sbin/agetty -o -p -- \\u --noclear tty1 linux"
+        f"root         388  0.0  0.0   5600  1720 tty1     Ss+  {boot_str}   0:00  \\_ /sbin/agetty -o -p -- \\u --noclear tty1 linux\n"
+        f"systemd+     401  0.0  0.3  25528 12340 ?        Ss   {boot_str}   0:02  \\_ /lib/systemd/systemd-resolved"
     )
 
 
@@ -1600,9 +1603,328 @@ def _fmt_pstree():
         "        |-cron\n"
         "        |-sshd---sshd---sshd---bash---pstree\n"
         "        |-systemd-journal\n"
+        "        |-systemd-resolve\n"
         "        |-systemd-timesyn\n"
         "        `-systemd-udevd"
     )
+
+
+# ===== Process tools: pgrep / pidof / pkill / kill =====
+# Same processes as `ps aux`. (pid, user, comm, args); "{u}" is the login user.
+# comm is the 15-character kernel name pgrep matches by default.
+_PROCS = [
+    (1, "root", "systemd", "/sbin/init"),
+    (2, "root", "kthreadd", "[kthreadd]"),
+    (3, "root", "rcu_gp", "[rcu_gp]"),
+    (11, "root", "rcu_sched", "[rcu_sched]"),
+    (102, "root", "systemd-journal", "/lib/systemd/systemd-journald"),
+    (131, "root", "systemd-udevd", "/lib/systemd/systemd-udevd"),
+    (234, "systemd-timesync", "systemd-timesyn", "/lib/systemd/systemd-timesyncd"),
+    (376, "root", "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"),
+    (382, "root", "cron", "/usr/sbin/cron -f -P"),
+    (388, "root", "agetty", "/sbin/agetty -o -p -- \\u --noclear tty1 linux"),
+    (401, "systemd-resolve", "systemd-resolve", "/lib/systemd/systemd-resolved"),
+    (501, "root", "sshd", "sshd: {u} [priv]"),
+    (538, "{u}", "sshd", "sshd: {u}@pts/0"),
+    (539, "{u}", "bash", "-bash"),
+]
+_SESSION_SSHD_PID, _SESSION_SHELL_PID = 538, 539
+# Killing the attacker's own sshd or shell ends the SSH session.
+EXIT_SENTINEL = "\x00__EXIT__\x00"
+
+_SIGNALS = ["HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1",
+            "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP",
+            "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS"]
+_SIG_NUM = {name: i + 1 for i, name in enumerate(_SIGNALS)}
+_SIG_NUM.update({"IOT": 6, "POLL": 29, "CLD": 17})
+# An interactive bash ignores these; anything else that terminates kills it.
+_BASH_IGNORES = {0, 2, 3, 15, 17, 18, 19, 20, 21, 22, 23, 28}
+_HARMLESS = {0, 17, 18, 23, 28}
+
+
+def _procs_for(username: str) -> list:
+    return [(pid, user.format(u=username), comm, args.format(u=username)) for pid, user, comm, args in _PROCS]
+
+
+def _parse_signal(spec: str) -> int | None:
+    s = spec.upper()
+    if s.isdigit():
+        n = int(s)
+        return n if 0 <= n <= 64 else None
+    s = s[3:] if s.startswith("SIG") else s
+    return _SIG_NUM.get(s)
+
+
+def _signal_kills(sig: int, pid: int) -> bool:
+    """Would this signal end the attacker's session?"""
+    if pid == _SESSION_SHELL_PID:
+        return sig not in _BASH_IGNORES
+    return sig not in _HARMLESS  # the session's sshd has no special handlers
+
+
+_PGREP_HELP = (
+    "\nUsage:\n pgrep [options] <pattern>\n\nOptions:\n"
+    " -d, --delimiter <string>  specify output delimiter\n"
+    " -l, --list-name           list PID and process name\n"
+    " -a, --list-full           list PID and full command line\n"
+    " -v, --inverse             negates the matching\n"
+    " -w, --lightweight         list all TID\n"
+    " -c, --count               count of matching processes\n"
+    " -f, --full                use full process name to match\n"
+    " -g, --pgroup <PGID,...>   match listed process group IDs\n"
+    " -G, --group <GID,...>     match real group IDs\n"
+    " -i, --ignore-case         match case insensitively\n"
+    " -n, --newest              select most recently started\n"
+    " -o, --oldest              select least recently started\n"
+    " -O, --older <seconds>     select where older than seconds\n"
+    " -P, --parent <PPID,...>   match only child processes of the given parent\n"
+    " -s, --session <SID,...>   match session IDs\n"
+    " -t, --terminal <tty,...>  match by controlling terminal\n"
+    " -u, --euid <ID,...>       match by effective IDs\n"
+    " -U, --uid <ID,...>        match by real IDs\n"
+    " -x, --exact               match exactly with the command name\n"
+    " -F, --pidfile <file>      read PIDs from file\n"
+    " -L, --logpidfile          fail if PID file is not locked\n"
+    " -r, --runstates <state>   match runstates [D,S,Z,...]\n"
+    " --ns <PID>                match the processes that belong to the same\n"
+    "                           namespace as <pid>\n"
+    " --nslist <ns,...>         list which namespaces will be considered for\n"
+    "                           the --ns option.\n"
+    "                           Available namespaces: ipc, mnt, net, pid, user, uts\n"
+    "\n -h, --help     display this help and exit\n"
+    " -V, --version  output version information and exit\n"
+    "\nFor more details see pgrep(1)."
+)  # [real] pgrep's usage; pkill's differs only in its first lines
+
+
+def _pmatch(argv: list, username: str, tool: str):
+    """Shared pgrep/pkill option parsing. Returns (matches, opts) or an error string."""
+    opts = {"sig": 15}
+    pattern = None
+    users = None
+    takes_arg = {"d": "delim", "u": "users", "U": "users", "G": "groups", "g": "pgroup",
+                 "P": "parent", "s": "session", "t": "tty", "F": "pidfile", "r": "runstates", "O": "older"}
+    longs = {"delimiter": "d", "list-name": "l", "list-full": "a", "inverse": "v", "count": "c",
+             "full": "f", "group": "G", "ignore-case": "i", "newest": "n", "oldest": "o",
+             "euid": "u", "uid": "U", "exact": "x", "parent": "P", "signal": "signal"}
+    i = 1
+    while i < len(argv):
+        tok = argv[i]
+        if tok.startswith("--"):
+            name, eq, value = tok[2:].partition("=")
+            key = longs.get(name)
+            if key is None:
+                return f"{tool}: unrecognized option '{tok}'\n" + _PGREP_HELP.replace("pgrep", tool)
+            if key in takes_arg or key == "signal":
+                if not eq:
+                    i += 1
+                    value = argv[i] if i < len(argv) else ""
+                if key == "signal":
+                    sig = _parse_signal(value)
+                    if sig is None:
+                        return f"{tool}: Unknown signal \"{value}\"."
+                    opts["sig"] = sig
+                else:
+                    opts[takes_arg[key]] = value
+            else:
+                opts[key] = True
+        elif tok.startswith("-") and len(tok) > 1:
+            body = tok[1:]
+            if tool == "pkill" and _parse_signal(body) is not None:
+                opts["sig"] = _parse_signal(body)
+            else:
+                j = 0
+                while j < len(body):
+                    c = body[j]
+                    if c in takes_arg:
+                        value = body[j + 1:] or (argv[i + 1] if i + 1 < len(argv) else "")
+                        if not body[j + 1:]:
+                            i += 1
+                        opts[takes_arg[c]] = value
+                        break
+                    if c in "lavcfinoxw":
+                        opts[c] = True
+                    else:
+                        return f"{tool}: invalid option -- '{c}'\n" + _PGREP_HELP.replace("pgrep", tool)
+                    j += 1
+        elif pattern is None:
+            pattern = tok
+        else:
+            return f"{tool}: only one pattern can be provided\nTry `{tool} --help' for more information."
+        i += 1
+
+    if "users" in opts:
+        users = {("root" if u == "0" else username if u == "1000" else u) for u in opts["users"].split(",")}
+    if "groups" in opts:
+        groups = {("root" if g == "0" else username if g == "1000" else g) for g in opts["groups"].split(",")}
+        users = groups if users is None else users & groups
+    if pattern is None and users is None and "parent" not in opts:
+        return f"{tool}: no matching criteria specified\nTry `{tool} --help' for more information."  # [real]
+
+    flags = re.IGNORECASE if opts.get("i") else 0
+    try:
+        rx = re.compile(pattern, flags) if pattern is not None else None
+    except re.error:
+        return f"{tool}: cannot compile regular expression '{pattern}'"
+    out = []
+    for pid, user, comm, args in _procs_for(username):
+        if users is not None and user not in users:
+            continue
+        if "parent" in opts:
+            continue  # parent links are not modelled
+        if rx is not None:
+            target = args if opts.get("f") else comm
+            hit = rx.fullmatch(target) if opts.get("x") else rx.search(target)
+            if bool(hit) == bool(opts.get("v")):
+                continue
+        elif opts.get("v"):
+            continue
+        out.append((pid, user, comm, args))
+    if opts.get("n"):
+        out = out[-1:]
+    if opts.get("o"):
+        out = out[:1]
+    return out, opts
+
+
+def _fmt_pgrep(argv: list, username: str) -> str:
+    res = _pmatch(argv, username, "pgrep")
+    if isinstance(res, str):
+        return res
+    procs, opts = res
+    if opts.get("c"):
+        return str(len(procs))
+    if opts.get("a"):
+        lines = [f"{p} {a}" for p, _u, _c, a in procs]
+    elif opts.get("l"):
+        lines = [f"{p} {c}" for p, _u, c, _a in procs]
+    else:
+        lines = [str(p) for p, _u, _c, _a in procs]
+    return opts.get("delim", "\n").join(lines)
+
+
+def _fmt_pkill(argv: list, username: str) -> str:
+    res = _pmatch(argv, username, "pkill")
+    if isinstance(res, str):
+        return res
+    procs, opts = res
+    errors, session_ends = [], False
+    for pid, user, _c, _a in procs:
+        if user != username:
+            errors.append(f"pkill: killing pid {pid} failed: Operation not permitted")  # [real]
+        elif _signal_kills(opts["sig"], pid):
+            session_ends = True
+    out = "\n".join(errors)
+    return out + EXIT_SENTINEL if session_ends else out
+
+
+def _fmt_pidof(argv: list, username: str) -> str:
+    names = [a for a in argv[1:] if not a.startswith("-")]
+    pids = []
+    for pid, _u, comm, args in _procs_for(username):
+        if args.startswith("["):
+            continue  # kernel threads
+        prog = args.split()[0].lstrip("-").rsplit("/", 1)[-1].rstrip(":")
+        if comm in names or prog in names:
+            pids.append(pid)
+    return " ".join(str(p) for p in sorted(pids, reverse=True))
+
+
+def _fmt_kill_list(args: list) -> str:
+    if args:
+        out = []
+        for a in args:
+            if a.isdigit():
+                n = int(a) & 127 if int(a) > 128 else int(a)
+                name = _SIGNALS[n - 1] if 1 <= n <= len(_SIGNALS) else None
+                out.append(name or f"-bash: kill: {a}: invalid signal specification")
+            else:
+                n = _parse_signal(a)
+                out.append(str(n) if n is not None else f"-bash: kill: {a}: invalid signal specification")
+        return "\n".join(out)
+    names = {i + 1: f"SIG{n}" for i, n in enumerate(_SIGNALS)}
+    for k in range(34, 65):
+        names[k] = "SIGRTMIN" if k == 34 else "SIGRTMAX" if k == 64 else \
+            f"SIGRTMIN+{k - 34}" if k <= 49 else f"SIGRTMAX-{64 - k}"
+    cells = [f"{n:2d}) {names[n]}" for n in sorted(names)]
+    return "\n".join("\t".join(cells[i:i + 5]) + "\t" for i in range(0, len(cells), 5)).rstrip("\t")  # [verify]
+
+
+_KILL_USAGE = "kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]"  # [real]
+
+
+def _substitute_pids(cmdline: str, username: str) -> str:
+    """Expand $(pgrep ...), $(pidof ...) and backtick forms used in kill one-liners."""
+    def run(inner: str) -> str:
+        try:
+            argv = shlex.split(inner)
+        except ValueError:
+            return ""
+        if not argv:
+            return ""
+        if argv[0] == "pgrep":
+            out = _fmt_pgrep(argv, username)
+            return " ".join(out.split()) if out and out[0].isdigit() else ""
+        if argv[0] == "pidof":
+            return _fmt_pidof(argv, username)
+        return ""
+    cmdline = re.sub(r"\$\(([^()]*)\)", lambda m: run(m.group(1)), cmdline)
+    return re.sub(r"`([^`]*)`", lambda m: run(m.group(1)), cmdline)
+
+
+def _fmt_kill(cmdline: str, username: str) -> str:
+    """bash's kill builtin against the persona's process table."""
+    parsed = text_tools.strip_redirects(_substitute_pids(cmdline, username))
+    if parsed is None:
+        return None
+    argv, stderr_hidden = parsed
+    args = argv[1:]
+    if not args:
+        return "" if stderr_hidden else _KILL_USAGE
+
+    sig = 15
+    if args[0] == "-l" or args[0] == "-L":
+        return _fmt_kill_list(args[1:])
+    if args[0] in ("-s", "-n"):
+        if len(args) < 2:
+            return "" if stderr_hidden else f"-bash: kill: {args[0]}: option requires an argument\n{_KILL_USAGE}"
+        sig = _parse_signal(args[1])
+        if sig is None:
+            return "" if stderr_hidden else f"-bash: kill: {args[1]}: invalid signal specification"
+        args = args[2:]
+    elif args[0].startswith("-") and args[0] != "--":
+        # bash reads any leading -X as a signal spec (so `kill -1` is SIGHUP, not pid -1)
+        spec = args[0][1:]
+        sig = _parse_signal(spec)
+        if sig is None:
+            return "" if stderr_hidden else f"-bash: kill: {spec}: invalid signal specification"  # [real]
+        args = args[1:]
+    if args and args[0] == "--":
+        args = args[1:]
+    if not args:
+        return "" if stderr_hidden else _KILL_USAGE
+
+    procs = {pid: user for pid, user, _c, _a in _procs_for(username)}
+    errors, session_ends = [], False
+    for a in args:
+        if a.startswith("%"):
+            errors.append(f"-bash: kill: {a}: no such job")
+        elif not re.fullmatch(r"-?\d+", a):
+            errors.append(f"-bash: kill: {a}: arguments must be process or job IDs")
+        else:
+            pid = int(a)
+            if pid in (0, -1):
+                # 0 = our process group, -1 = every process we may signal
+                targets = [_SESSION_SHELL_PID] if pid == 0 else [_SESSION_SSHD_PID, _SESSION_SHELL_PID]
+                session_ends = session_ends or any(_signal_kills(sig, t) for t in targets)
+            elif pid not in procs:
+                errors.append(f"-bash: kill: ({pid}) - No such process")
+            elif procs[pid] != username:
+                errors.append(f"-bash: kill: ({pid}) - Operation not permitted")  # [real]
+            elif _signal_kills(sig, pid):
+                session_ends = True
+    out = "" if stderr_hidden else "\n".join(errors)
+    return out + EXIT_SENTINEL if session_ends else out
 
 
 def _fmt_df_h():
@@ -1895,90 +2217,6 @@ def _fmt_free():
     )
 
 
-
-def _fmt__tuln():
-    """netstat -tuln — sshd on port 22 + systemd-resolved stub DNS."""
-    return (
-        "Active Internet connections (only servers)\n"
-        "Proto Recv-Q Send-Q Local Address           Foreign Address         State\n"
-        "udp        0      0 127.0.0.53:53           0.0.0.0:*\n"
-        "tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN\n"
-        "tcp6       0      0 :::22                   :::*                    LISTEN"
-    )
-
-
-def _fmt_netstat_tuln():
-    """netstat -tuln (no PID/Program column)."""
-    return (
-        "Active Internet connections (only servers)\n"
-        "Proto Recv-Q Send-Q Local Address           Foreign Address         State\n"
-        "udp        0      0 127.0.0.53:53           0.0.0.0:*\n"
-        "tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN\n"
-        "tcp6       0      0 :::22                   :::*                    LISTEN"
-    )
-
-
-def _fmt_netstat_tulnp():
-    """netstat -tulnp."""
-    return (
-        "Active Internet connections (only servers)\n"
-        "Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n"
-        "udp        0      0 127.0.0.53:53           0.0.0.0:*                           401/systemd-resolve\n"
-        "tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      376/sshd: /usr/sbin\n"
-        "tcp6       0      0 :::22                   :::*                    LISTEN      376/sshd: /usr/sbin"
-    )
-
-
-def _fmt_netstat_an(client_ip, client_port=0):
-    """netstat -an showing established SSH connection."""
-    port_str = str(client_port) if client_port else "54312"
-    return (
-        "Active Internet connections (servers and established)\n"
-        "Proto Recv-Q Send-Q Local Address           Foreign Address         State\n"
-        "udp        0      0 127.0.0.53:53           0.0.0.0:*\n"
-        "tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN\n"
-        f"tcp        0      0 172.31.37.204:22         {client_ip}:{port_str}       ESTABLISHED\n"
-        "tcp6       0      0 :::22                   :::*                    LISTEN\n"
-        "Active UNIX domain sockets (servers and established)\n"
-        "Proto RefCnt Flags       Type       State         I-Node   Path\n"
-        "unix  2      [ ACC ]     STREAM     LISTENING     12847    /run/systemd/private\n"
-        "unix  2      [ ACC ]     STREAM     LISTENING     12849    /run/systemd/journal/stdout"
-    )
-
-
-def _fmt_ss_tuln():
-    """ss -tuln."""
-    return (
-        "Netid  State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port  Process\n"
-        "udp    UNCONN  0       0        127.0.0.53%lo:53         0.0.0.0:*\n"
-        "tcp    LISTEN  0       128            0.0.0.0:22           0.0.0.0:*\n"
-        "tcp    LISTEN  0       128               [::]:22              [::]:*"
-    )
-
-
-def _fmt_ss_tulnp():
-    """ss -tulnp."""
-    return (
-        "Netid  State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port  Process\n"
-        "udp    UNCONN  0       0        127.0.0.53%lo:53         0.0.0.0:*      users:((\"systemd-resolve\",pid=401,fd=13))\n"
-        "tcp    LISTEN  0       128            0.0.0.0:22           0.0.0.0:*      users:((\"sshd\",pid=376,fd=3))\n"
-        "tcp    LISTEN  0       128               [::]:22              [::]:*      users:((\"sshd\",pid=376,fd=4))"
-    )
-
-
-def _fmt_ss_an(client_ip, client_port=0):
-    """ss -an showing established SSH."""
-    port_str = str(client_port) if client_port else "54312"
-    return (
-        "Netid  State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port  Process\n"
-        "udp    UNCONN  0       0        127.0.0.53%lo:53         0.0.0.0:*\n"
-        "u_str  ESTAB   0       0                     * 12847              * 12848\n"
-        "tcp    LISTEN  0       128            0.0.0.0:22           0.0.0.0:*\n"
-        f"tcp    ESTAB   0       0        172.31.37.204:22       {client_ip}:{port_str}\n"
-        "tcp    LISTEN  0       128               [::]:22              [::]:*"
-    )
-
-
 def _fmt_lsof_i(client_ip, client_port=0):
     """lsof -i showing SSH."""
     port_str = str(client_port) if client_port else "54312"
@@ -1999,6 +2237,285 @@ def _fmt_lsof_i_22(client_ip, client_port=0):
 def _fmt_lsof(client_ip):
     """lsof with no args — needs root."""
     return "lsof: WARNING: can't stat() fuse.lxcfs file system /proc/cpuinfo"
+
+
+# ===== Generic netstat / ss =====
+_NETSTAT_IFACES = 'Kernel Interface table\nIface      MTU    RX-OK RX-ERR RX-DRP RX-OVR    TX-OK TX-ERR TX-DRP TX-OVR Flg\nens5      9001    37126      0      0 0         39223      0      0      0 BMRU\nlo       65536      386      0      0 0           386      0      0      0 LRU'  # [real] `netstat -i` on 22.04
+_NETSTAT_IFACES_E = 'Kernel Interface table\nens5: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 9001\n        inet 172.31.37.204  netmask 255.255.240.0  broadcast 172.31.47.255\n        inet6 fe80::45e:23ff:fe8d:81f1  prefixlen 64  scopeid 0x20<link>\n        ether 06:5e:23:8d:81:f1  txqueuelen 1000  (Ethernet)\n        RX packets 37134  bytes 52137958 (52.1 MB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 39298  bytes 2244152 (2.2 MB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n\nlo: flags=73<UP,LOOPBACK,RUNNING>  mtu 65536\n        inet 127.0.0.1  netmask 255.0.0.0\n        inet6 ::1  prefixlen 128  scopeid 0x10<host>\n        loop  txqueuelen 1000  (Local Loopback)\n        RX packets 418  bytes 49189 (49.1 KB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n        TX packets 418  bytes 49189 (49.1 KB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0'  # [real] `netstat -ie` on 22.04
+_NETSTAT_STATS = 'Ip:\n    Forwarding: 2\n    5626 total packets received\n    4 with invalid addresses\n    0 forwarded\n    0 incoming packets discarded\n    5622 incoming packets delivered\n    4217 requests sent out\n    8 outgoing packets dropped\n    OutTransmits: 4217\nIcmp:\n    16 ICMP messages received\n    0 input ICMP message failed\n    ICMP input histogram:\n        destination unreachable: 16\n    16 ICMP messages sent\n    0 ICMP messages failed\n    ICMP output histogram:\n        destination unreachable: 16\nIcmpMsg:'  # [real] `netstat -s` on 22.04
+_NETSTAT_STATS_UDP = 'IcmpMsg:\n    InType3: 16\n    OutType3: 16\nUdp:\n    992 packets received\n    16 packets to unknown port received\n    0 packet receive errors\n    1014 packets sent\n    0 receive buffer errors\n    0 send buffer errors\nUdpLite:\nIpExt:\n    InOctets: 50556105\n    OutOctets: 776364\n    InNoECTPkts: 37783\nMPTcpExt:'  # [real] `netstat -su` on 22.04
+_NETSTAT_STATS_TCP = 'IcmpMsg:\n    InType3: 16\n    OutType3: 16\nTcp:\n    120 active connection openings\n    5 passive connection openings\n    0 failed connection attempts\n    8 connection resets received\n    1 connections established\n    4638 segments received\n    3344 segments sent out\n    5 segments retransmitted\n    0 bad segments received\n    10 resets sent\nUdpLite:\nTcpExt:\n    16 TCP sockets finished time wait in fast timer\n    15 delayed acks sent\n    232 packet headers predicted\n    502 acknowledgments not containing data payload received\n    430 predicted acknowledgments\n    TCPSackRecovery: 4\n    Detected reordering 2 times using SACK\n    TCPDSACKUndo: 1\n    4 fast retransmits\n    TCPLossProbes: 1\n    TCPBacklogCoalesce: 5\n    TCPDSACKOfoRecv: 1\n    3 connections reset due to unexpected data\n    4 connections reset due to early user close\n    TCPSackMerged: 3\n    TCPSackShiftFallback: 14\n    TCPRcvCoalesce: 812\n    TCPAutoCorking: 16\n    TCPFromZeroWindowAdv: 96\n    TCPToZeroWindowAdv: 96\n    TCPWantZeroWindowAdv: 13\n    TCPOrigDataSent: 1410\n    TCPKeepAlive: 5\n    TCPDelivered: 1522\n    TCPDSACKRecvSegs: 1\nIpExt:\n    InOctets: 50556105\n    OutOctets: 776364\n    InNoECTPkts: 37783\nMPTcpExt:'  # [real] `netstat -st` on 22.04
+_NETSTAT_GROUPS = 'IPv6/IPv4 Group Memberships\nInterface       RefCnt Group\n--------------- ------ ---------------------\nlo              1      all-systems.mcast.net\nens5            1      all-systems.mcast.net\nlo              1      ip6-allnodes\nlo              1      ff01::1\nens5            1      ff02::1:ff8d:81f1\nens5            2      ip6-allnodes\nens5            1      ff01::1'  # [real] `netstat -g` on 22.04
+_NETSTAT_USAGE_TAIL = "usage: netstat [-vWeenNcCF] [<Af>] -r         netstat {-V|--version|-h|--help}\n       netstat [-vWnNcaeol] [<Socket> ...]\n       netstat { [-vWeenNac] -i | [-cnNe] -M | -s [-6tuw] }\n\n        -r, --route              display routing table\n        -i, --interfaces         display interface table\n        -g, --groups             display multicast group memberships\n        -s, --statistics         display networking statistics (like SNMP)\n        -M, --masquerade         display masqueraded connections\n\n        -v, --verbose            be verbose\n        -W, --wide               don't truncate IP addresses\n        -n, --numeric            don't resolve names\n        --numeric-hosts          don't resolve host names\n        --numeric-ports          don't resolve port names\n        --numeric-users          don't resolve user names\n        -N, --symbolic           resolve hardware names\n        -e, --extend             display other/more information\n        -p, --programs           display PID/Program name for sockets\n        -o, --timers             display timers\n        -c, --continuous         continuous listing\n\n        -l, --listening          display listening server sockets\n        -a, --all                display all sockets (default: connected)\n        -F, --fib                display Forwarding Information Base (default)\n        -C, --cache              display routing cache instead of FIB\n        -Z, --context            display SELinux security context for sockets\n\n  <Socket>={-t|--tcp} {-u|--udp} {-U|--udplite} {-S|--sctp} {-w|--raw}\n           {-x|--unix} --ax25 --ipx --netrom\n  <AF>=Use '-6|-4' or '-A <af>' or '--<af>'; default: inet\n  List of possible address families (which support routing):\n    inet (DARPA Internet) inet6 (IPv6) ax25 (AMPR AX.25) \n    netrom (AMPR NET/ROM) ipx (Novell IPX) ddp (Appletalk DDP) \n    x25 (CCITT X.25) "  # [real] `netstat --fake` on 22.04
+_SS_SUMMARY = 'Total: 177\nTCP:   17 (estab 0, closed 2, orphaned 0, timewait 1)\n\nTransport Total     IP        IPv6\nRAW\t  1         0         1        \nUDP\t  17        17        0        \nTCP\t  15        13        2        \nINET\t  33        30        3        \nFRAG\t  0         0         0        '  # [real] `ss -s` on 22.04
+_SS_USAGE_TAIL = "Usage: ss [ OPTIONS ]\n       ss [ OPTIONS ] [ FILTER ]\n   -h, --help          this message\n   -V, --version       output version information\n   -n, --numeric       don't resolve service names\n   -r, --resolve       resolve host names\n   -a, --all           display all sockets\n   -l, --listening     display listening sockets\n   -o, --options       show timer information\n   -e, --extended      show detailed socket information\n   -m, --memory        show socket memory usage\n   -p, --processes     show process using socket\n   -i, --info          show internal TCP information\n       --tipcinfo      show internal tipc socket information\n   -s, --summary       show socket usage summary\n       --tos           show tos and priority information\n       --cgroup        show cgroup information\n   -b, --bpf           show bpf filter socket information\n   -E, --events        continually display sockets as they are destroyed\n   -Z, --context       display process SELinux security contexts\n   -z, --contexts      display process and socket SELinux security contexts\n   -N, --net           switch to the specified network namespace name\n\n   -4, --ipv4          display only IP version 4 sockets\n   -6, --ipv6          display only IP version 6 sockets\n   -0, --packet        display PACKET sockets\n   -t, --tcp           display only TCP sockets\n   -M, --mptcp         display only MPTCP sockets\n   -S, --sctp          display only SCTP sockets\n   -u, --udp           display only UDP sockets\n   -d, --dccp          display only DCCP sockets\n   -w, --raw           display only RAW sockets\n   -x, --unix          display only Unix domain sockets\n       --tipc          display only TIPC sockets\n       --vsock         display only vsock sockets\n   -f, --family=FAMILY display sockets of type FAMILY\n       FAMILY := {inet|inet6|link|unix|netlink|vsock|tipc|xdp|help}\n\n   -K, --kill          forcibly close sockets, display what was closed\n   -H, --no-header     Suppress header line\n   -O, --oneline       socket's data printed on a single line\n       --inet-sockopt  show various inet socket options\n\n   -A, --query=QUERY, --socket=QUERY\n       QUERY := {all|inet|tcp|mptcp|udp|raw|unix|unix_dgram|unix_stream|unix_seqpacket|packet|netlink|vsock_stream|vsock_dgram|tipc}[,QUERY]\n\n   -D, --diag=FILE     Dump raw information about TCP sockets to FILE\n   -F, --filter=FILE   read filter information from FILE\n       FILTER := [ state STATE-FILTER ] [ EXPRESSION ]\n       STATE-FILTER := {all|connected|synchronized|bucket|big|TCP-STATES}\n         TCP-STATES := {established|syn-sent|syn-recv|fin-wait-{1,2}|time-wait|closed|close-wait|last-ack|listening|closing}\n          connected := {established|syn-sent|syn-recv|fin-wait-{1,2}|time-wait|close-wait|last-ack|closing}\n       synchronized := {established|syn-recv|fin-wait-{1,2}|time-wait|close-wait|last-ack|closing}\n             bucket := {syn-recv|time-wait}\n                big := {established|syn-sent|fin-wait-{1,2}|closed|close-wait|last-ack|listening|closing}"  # [real] `ss --invalidflag` on 22.04
+# One socket table, consistent with ps (PIDs) and the persona's network.
+# The persona user owns none of these processes except the session's sshd
+# (538), so -p shows other owners as "-" / nothing, as for a real non-root user.
+_SOCK_INODES = {"dns_tcp": 17245, "dns_udp": 17244, "ssh4": 18210, "ssh6": 18221, "session": 7297}
+
+
+def _sockets(client_ip: str, client_port: int, username: str) -> list:
+    port = client_port or 54312
+    return [
+        {"proto": "tcp", "fam": 4, "local": ("127.0.0.53", "53"), "peer": ("0.0.0.0", "*"),
+         "state": "LISTEN", "sendq": 4096, "pid": 401, "prog": "systemd-resolve", "owner": "systemd-resolve",
+         "uid": 101, "fd": 14, "inode": _SOCK_INODES["dns_tcp"], "dev": "lo"},
+        {"proto": "tcp", "fam": 4, "local": ("0.0.0.0", "22"), "peer": ("0.0.0.0", "*"),
+         "state": "LISTEN", "sendq": 128, "pid": 376, "prog": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+         "owner": "root", "uid": 0, "fd": 3, "inode": _SOCK_INODES["ssh4"]},
+        {"proto": "tcp", "fam": 4, "local": ("172.31.37.204", "22"), "peer": (client_ip, str(port)),
+         "state": "ESTABLISHED", "sendq": 0, "pid": _SESSION_SSHD_PID, "prog": f"sshd: {username}@pts/0",
+         "owner": "root", "uid": 0, "fd": 4, "inode": _SOCK_INODES["session"], "visible": True},
+        {"proto": "tcp6", "fam": 6, "local": ("::", "22"), "peer": ("::", "*"),
+         "state": "LISTEN", "sendq": 128, "pid": 376, "prog": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+         "owner": "root", "uid": 0, "fd": 4, "inode": _SOCK_INODES["ssh6"]},
+        {"proto": "udp", "fam": 4, "local": ("127.0.0.53", "53"), "peer": ("0.0.0.0", "*"),
+         "state": "", "sendq": 0, "pid": 401, "prog": "systemd-resolve", "owner": "systemd-resolve",
+         "uid": 101, "fd": 13, "inode": _SOCK_INODES["dns_udp"], "dev": "lo"},
+    ]
+
+
+# (type, state, inode, path, peer inode) — a short slice of a real box's list
+_UNIX_SOCKETS = [
+    ("STREAM", "LISTENING", 12847, "/run/systemd/private", 0),
+    ("STREAM", "LISTENING", 12849, "/run/systemd/journal/stdout", 0),
+    ("DGRAM", "", 15751, "/run/systemd/notify", 0),
+    ("DGRAM", "CONNECTED", 15778, "/run/systemd/journal/dev-log", 0),
+    ("DGRAM", "CONNECTED", 15780, "/run/systemd/journal/socket", 0),
+    ("DGRAM", "CONNECTED", 19130, "", 15780),
+    ("STREAM", "CONNECTED", 20691, "", 22570),
+    ("STREAM", "CONNECTED", 22900, "/run/systemd/journal/stdout", 0),
+    ("STREAM", "CONNECTED", 16272, "", 21744),
+]
+
+_SERVICES = {"22": "ssh", "53": "domain"}
+_HOST_NAMES = {"127.0.0.53": "_localdnsstub", "172.31.37.204": "ip-172-31-37-204.eu-central-1.compute.internal"}  # [verify]
+_NETSTAT_NOTE = ("(Not all processes could be identified, non-owned process info\n"
+                 " will not be shown, you would have to be root to see it all.)")  # [verify]
+_NETSTAT_ROUTES_N = (
+    "Kernel IP routing table\n"
+    "Destination     Gateway         Genmask         Flags   MSS Window  irtt Iface\n"
+    "0.0.0.0         172.31.32.1     0.0.0.0         UG        0 0          0 ens5\n"
+    "172.31.0.2      172.31.32.1     255.255.255.255 UGH       0 0          0 ens5\n"
+    "172.31.32.0     0.0.0.0         255.255.240.0   U         0 0          0 ens5\n"
+    "172.31.32.1     0.0.0.0         255.255.255.255 UH        0 0          0 ens5"
+)  # [real] `netstat -rn`
+# Without -n, systemd-resolved names the gateway "_gateway".  [verify]
+_NETSTAT_ROUTES = (
+    "Kernel IP routing table\n"
+    "Destination     Gateway         Genmask         Flags   MSS Window  irtt Iface\n"
+    "default         _gateway        0.0.0.0         UG        0 0          0 ens5\n"
+    "172.31.0.2      _gateway        255.255.255.255 UGH       0 0          0 ens5\n"
+    "172.31.32.0     0.0.0.0         255.255.240.0   U         0 0          0 ens5\n"
+    "_gateway        0.0.0.0         255.255.255.255 UH        0 0          0 ens5"
+)
+
+
+def _netstat_addr(host: str, port: str, fam: int, numeric: bool) -> str:
+    if not numeric:
+        host = _HOST_NAMES.get(host, host)
+        port = _SERVICES.get(port, port)
+    text = f"{host}:{port}"
+    if len(text) > 23:  # net-tools shortens the host part to fit the column
+        text = host[:23 - len(port) - 1] + ":" + port
+    return text
+
+
+def _fmt_netstat_generic(argv: list, username: str, client_ip: str, client_port: int) -> str | None:
+    shorts = set("altuwxnpeorigsWcv46")
+    longs = {"all": "a", "listening": "l", "tcp": "t", "udp": "u", "raw": "w", "unix": "x",
+             "numeric": "n", "program": "p", "extend": "e", "timers": "o", "route": "r",
+             "interfaces": "i", "groups": "g", "statistics": "s", "wide": "W", "continuous": "c",
+             "verbose": "v", "inet": "4", "inet6": "6"}
+    flags = set()
+    i = 1
+    while i < len(argv):
+        tok = argv[i]
+        if tok.startswith("--"):
+            name, eq, value = tok[2:].partition("=")
+            if name == "protocol":
+                if value not in ("inet", "inet6", "unix"):
+                    return f"Unknown address family `{value}'."  # [real]
+                flags.add({"inet": "4", "inet6": "6", "unix": "x"}[value])
+            elif name in longs:
+                flags.add(longs[name])
+            else:
+                return f"netstat: unrecognized option '{tok}'\n{_NETSTAT_USAGE_TAIL}"  # [real]
+        elif tok.startswith("-") and len(tok) > 1:
+            for c in tok[1:]:
+                if c not in shorts:
+                    return f"netstat: invalid option -- '{c}'\n{_NETSTAT_USAGE_TAIL}"  # [real]
+                flags.add(c)
+        elif tok != "-":
+            pass  # net-tools ignores stray words
+        i += 1
+
+    if "c" in flags:
+        return None  # continuous mode (refreshing every second) is not modelled
+    numeric = "n" in flags
+    if "r" in flags:
+        return _NETSTAT_ROUTES_N if numeric else _NETSTAT_ROUTES
+    if "i" in flags:
+        return _NETSTAT_IFACES_E if "e" in flags else _NETSTAT_IFACES
+    if "g" in flags:
+        return _NETSTAT_GROUPS
+    if "s" in flags:
+        if "t" in flags and "u" not in flags:
+            return _NETSTAT_STATS_TCP
+        if "u" in flags and "t" not in flags:
+            return _NETSTAT_STATS_UDP
+        return _NETSTAT_STATS
+
+    picked = flags & set("tuwx")
+    want_inet = not picked or bool(picked & set("tuw"))
+    want_unix = (not picked and not flags & set("46")) or "x" in flags
+    if "a" in flags:
+        scope, keep = "servers and established", lambda listening: True
+    elif "l" in flags:
+        scope, keep = "only servers", lambda listening: listening
+    else:
+        scope, keep = "w/o servers", lambda listening: not listening
+
+    out = []
+    if "p" in flags:
+        out.append(_NETSTAT_NOTE)
+    if want_inet:
+        hdr = "Proto Recv-Q Send-Q Local Address           Foreign Address         State      "
+        if "e" in flags:
+            hdr += " User       Inode     "
+        if "p" in flags:
+            hdr += " PID/Program name    "
+        out += [f"Active Internet connections ({scope})", hdr]
+        for s in _sockets(client_ip, client_port, username):
+            if picked and not ({"tcp": "t", "tcp6": "t", "udp": "u", "udp6": "u"}[s["proto"]] in picked):
+                continue
+            if flags & set("46") and not (f"{s['fam']}" in flags):
+                continue
+            listening = s["state"] in ("LISTEN", "")
+            if not keep(listening):
+                continue
+            row = (f"{s['proto']:<5} {0:>6} {0:>6} "
+                   f"{_netstat_addr(*s['local'], s['fam'], numeric):<23} "
+                   f"{_netstat_addr(*s['peer'], s['fam'], True):<23} {s['state']:<11}")
+            if "e" in flags:
+                user = str(s["uid"]) if numeric else s["owner"]
+                row += f" {user:<10} {s['inode']:<10}"
+            if "p" in flags:
+                prog = f"{s['pid']}/{s['prog']}"[:19] if s.get("visible") else "-"
+                row += f" {prog:<20}"
+            out.append(row)
+    if want_unix:
+        out.append(f"Active UNIX domain sockets ({scope})")
+        out.append("Proto RefCnt Flags       Type       State         I-Node   "
+                   + ("PID/Program name    " if "p" in flags else "") + "Path")
+        for typ, state, inode, path, _peer in _UNIX_SOCKETS:
+            listening = state == "LISTENING"
+            if not keep(listening):
+                continue
+            acc = "[ ACC ]" if listening else "[ ]    "
+            refs = 2 if listening or not path else 3
+            row = f"unix  {refs:<6} {acc}     {typ:<10} {state:<13} {inode:<8} "
+            if "p" in flags:
+                row += f"{'-':<20}"
+            out.append(row + path)
+    return "\n".join(out)  # real net-tools pads every column, trailing spaces included
+
+
+def _ss_cols(rows: list, netid: bool, procs: bool) -> str:
+    """iproute2 ss layout: address right-aligned, port left-aligned, auto widths."""
+    head = (["Netid"] if netid else []) + ["State", "Recv-Q", "Send-Q"]
+    lw = max(len("Local Address"), *(len(r["laddr"]) for r in rows)) if rows else len("Local Address")
+    lp = max(len("Port"), *(len(r["lport"]) for r in rows)) if rows else 4
+    pw = max(len("Peer Address"), *(len(r["paddr"]) for r in rows)) if rows else len("Peer Address")
+    pp = max(len("Port"), *(len(r["pport"]) for r in rows)) if rows else 4
+    widths = [max(len(h), *(len(r["cells"][k]) for r in rows)) if rows else len(h) for k, h in enumerate(head)]
+    line = " ".join(h.ljust(w) for h, w in zip(head, widths))
+    lines = [f"{line} {'Local Address'.rjust(lw)}:{'Port'.ljust(lp)} {'Peer Address'.rjust(pw)}:{'Port'.ljust(pp)}Process"]
+    for r in rows:
+        pre = " ".join(c.ljust(w) for c, w in zip(r["cells"], widths))
+        lines.append(
+            f"{pre} {r['laddr'].rjust(lw)}{r['sep']}{r['lport'].ljust(lp)} "
+            f"{r['paddr'].rjust(pw)}{r['sep']}{r['pport'].ljust(pp)}{r['proc'] if procs else ''}".rstrip())
+    return "\n".join(lines)
+
+
+def _fmt_ss_generic(argv: list, username: str, client_ip: str, client_port: int) -> str | None:
+    longs = {"tcp": "t", "udp": "u", "unix": "x", "raw": "w", "listening": "l", "all": "a",
+             "numeric": "n", "processes": "p", "ipv4": "4", "ipv6": "6", "summary": "s",
+             "no-header": "H", "extended": "e", "info": "i", "memory": "m", "options": "o", "resolve": "r"}
+    flags, words = set(), []
+    for tok in argv[1:]:
+        if tok.startswith("--"):
+            name = tok[2:].split("=", 1)[0]
+            if name not in longs:
+                return f"ss: unrecognized option '{tok}'\n{_SS_USAGE_TAIL}"  # [real]
+            flags.add(longs[name])
+        elif tok.startswith("-") and len(tok) > 1:
+            for c in tok[1:]:
+                # every short option iproute2 5.15 accepts; the unmodelled ones are ignored
+                if c not in "hVnraloempisbEZzN460tMSudwxfKHOADF":
+                    return f"ss: invalid option -- '{c}'\n{_SS_USAGE_TAIL}"  # [real]
+                flags.add(c)
+        else:
+            words.append(tok)
+    if "h" in flags:
+        return _SS_USAGE_TAIL
+    if "s" in flags:
+        return _SS_SUMMARY
+    state_filter = None
+    if words:
+        if words[0] == "state" and len(words) == 2:
+            state_filter = words[1].lower()
+        elif words[0].startswith("-") or not words[0].isalpha():
+            return (f'Error: an inet prefix is expected rather than "{words[0]}".\n'
+                    "Cannot parse dst/src address.")  # [real]
+        else:
+            return None  # other filter expressions are not modelled
+
+    numeric = "n" in flags
+    picked = flags & set("tuxw")
+    rows = []
+    for s in _sockets(client_ip, client_port, username):
+        kind = "tcp" if s["proto"].startswith("tcp") else "udp"
+        if picked and kind[0] not in picked:
+            continue
+        if flags & set("46") and str(s["fam"]) not in flags:
+            continue
+        listening = s["state"] in ("LISTEN", "")
+        state = {"LISTEN": "LISTEN", "ESTABLISHED": "ESTAB", "": "UNCONN"}[s["state"]]
+        if state_filter and state_filter not in (state.lower(), s["state"].lower()):
+            continue
+        if not state_filter and not ("a" in flags or ("l" in flags) == listening):
+            continue
+        host, port = s["local"]
+        laddr = "[::]" if host == "::" else host + (f"%{s['dev']}" if s.get("dev") else "")
+        lport = port if numeric else _SERVICES.get(port, port)
+        phost, pport = s["peer"]
+        rows.append({"cells": [kind, state, "0", str(s["sendq"] if listening else 0)],
+                     "laddr": laddr, "lport": lport, "sep": ":",
+                     "paddr": "[::]" if phost == "::" else phost, "pport": pport,
+                     "proc": f'users:(("sshd",pid={s["pid"]},fd={s["fd"]}))' if s.get("visible") else ""})
+    if not picked or "x" in picked:
+        if not flags & set("46"):
+            for typ, ustate, inode, path, peer in _UNIX_SOCKETS:
+                listening = ustate == "LISTENING"
+                st = "LISTEN" if listening else "ESTAB"
+                if state_filter and state_filter not in (st.lower(), "established" if st == "ESTAB" else ""):
+                    continue
+                if not state_filter and not ("a" in flags or ("l" in flags) == listening):
+                    continue
+                rows.append({"cells": ["u_str" if typ == "STREAM" else "u_dgr", st, "0", "0"],
+                             "laddr": path or "*", "lport": str(inode), "sep": " ",
+                             "paddr": "*", "pport": str(peer), "proc": ""})
+    netid = len({r["cells"][0] for r in rows}) > 1 or len(picked) != 1
+    if not netid:
+        for r in rows:
+            r["cells"] = r["cells"][1:]
+    out = _ss_cols(rows, netid, "p" in flags)
+    if "H" in flags:
+        out = "\n".join(out.split("\n")[1:])
+    return out
 
 
 def _fmt_systemctl_status():
@@ -2574,8 +3091,6 @@ DYNAMIC_COMMANDS = {
     "pstree",
     "df -h", "df -H", "df",
     "free -h", "free -m", "free",
-    "netstat -tuln", "netstat -tulnp", "netstat -an",
-    "ss -tuln", "ss -tulnp", "ss -an",
     "lsof", "lsof -i", "lsof -i :22",
     "crontab -l",
     "systemctl status", "service --status-all",
@@ -2670,12 +3185,6 @@ _DYNAMIC_DISPATCH = {
     "free -m":  lambda s, u, c, p: _fmt_free_m(),
     "free":     lambda s, u, c, p: _fmt_free(),
     # Network
-    "netstat -tuln":    lambda s, u, c, p: _fmt_netstat_tuln(),
-    "netstat -tulnp":   lambda s, u, c, p: _fmt_netstat_tulnp(),
-    "netstat -an":      lambda s, u, c, p: _fmt_netstat_an(c, p),
-    "ss -tuln":         lambda s, u, c, p: _fmt_ss_tuln(),
-    "ss -tulnp":        lambda s, u, c, p: _fmt_ss_tulnp(),
-    "ss -an":           lambda s, u, c, p: _fmt_ss_an(c, p),
     "lsof -i :22":      lambda s, u, c, p: _fmt_lsof_i_22(c, p),
     "lsof -i":          lambda s, u, c, p: _fmt_lsof_i(c, p),
     "lsof":             lambda s, u, c, p: _fmt_lsof(c),
@@ -2852,6 +3361,32 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
             )
         if _base == "df" and text_tools.split_pipeline(stripped) == [stripped]:
             return _fmt_df_generic(stripped, vfs)
+        if _base in ("kill", "pgrep", "pkill", "pidof"):
+            _line = _substitute_pids(stripped, username)
+            if text_tools.split_pipeline(_line) != [_line]:
+                return None
+            if _base == "kill":
+                return _fmt_kill(_line, username)
+            _pp = text_tools.strip_redirects(_line)
+            if _pp is None:
+                return None
+            _resp = {"pgrep": _fmt_pgrep, "pkill": _fmt_pkill, "pidof": _fmt_pidof}[_base](_pp[0], username)
+            if _pp[1]:  # 2>/dev/null hides the tool's own error lines
+                _keep = [ln for ln in _resp.split("\n") if not ln.startswith(_base + ":")]
+                _resp = "\n".join(_keep)
+            return _resp
+        if _base in ("netstat", "ss") and text_tools.split_pipeline(stripped) == [stripped]:
+            _ns = text_tools.strip_redirects(stripped)
+            if _ns is None:
+                return None
+            _fn = _fmt_netstat_generic if _base == "netstat" else _fmt_ss_generic
+            _resp = _fn(_ns[0], username, client_ip, client_port)
+            if _resp is not None and _ns[1]:
+                # 2>/dev/null hides errors and netstat's "Not all processes" note
+                if _resp.startswith((_base + ": ", "Unknown address family", "Error: ")):
+                    return ""
+                _resp = _resp.replace(_NETSTAT_NOTE + "\n", "")
+            return _resp
         if _base in ("systemctl", "service") and text_tools.split_pipeline(stripped) == [stripped]:
             _sc = text_tools.strip_redirects(stripped)
             if _sc is None:
@@ -3371,6 +3906,9 @@ def _build_known_deterministic() -> frozenset:
     })
     # Privilege-simulated commands
     bases.update({"sudo", "su", "passwd"})
+    # Whole families answered by the generic handlers in _get_dynamic_response
+    bases.update({"curl", "df", "systemctl", "service", "kill", "pgrep", "pkill",
+                  "pidof", "netstat", "ss"})
     return frozenset(bases)
 
 _KNOWN_DETERMINISTIC = _build_known_deterministic()
@@ -3474,7 +4012,8 @@ def _expand_variables(cmdline: str, vfs, username: str = "ubuntu") -> str:
         "UID":          "1000",
         "EUID":         "1000",
         "GROUPS":       "1000 4 20 24 25 27 29 30 44 46 115 116",
-        "PPID":         "1",
+        "PPID":         str(_SESSION_SSHD_PID),  # the shell's parent in ps -ef
+        "$":            str(_SESSION_SHELL_PID),
         "BASH_VERSION": "5.1.16(1)-release",
         "BASH":         "/bin/bash",
         "0":            "-bash",
@@ -3485,7 +4024,7 @@ def _expand_variables(cmdline: str, vfs, username: str = "ubuntu") -> str:
         name = m.group(1) or m.group(2)
         return _vars.get(name, m.group(0))
 
-    expanded = re.sub(r'\$\{([^}]+)\}|\$(\w+)', _replacer, cmdline)
+    expanded = re.sub(r'\$\{([^}]+)\}|\$(\w+|\$)', _replacer, cmdline)
 
     # Quote-aware tilde expansion: ~ or ~/ at a word boundary, not inside quotes
     result = []

@@ -2,7 +2,7 @@ import socket, sys, threading, os, time, random, json
 import paramiko
 from datetime import datetime, timedelta
 from bedrock_analyzer import generate_report
-from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL
+from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL, EXIT_SENTINEL
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 HOST_KEY = paramiko.RSAKey(filename=os.path.join(_HERE, "server.key"))
@@ -498,6 +498,15 @@ class SSHServerHandler(paramiko.ServerInterface):
                     if after:
                         self.channel.send(after.replace("\n", "\r\n") + "\r\n")
                     continue
+
+                # The attacker killed their own shell or sshd: print what came
+                # before, then drop the connection (later commands never ran).
+                if EXIT_SENTINEL in response:
+                    response = response.split(EXIT_SENTINEL, 1)[0]
+                    self._record_turn(command, response)
+                    if response:
+                        self.channel.send(response.replace("\n", "\r\n") + "\r\n")
+                    break
 
                 # Detect and strip the nc-hang sentinel before logging or sending
                 _HANG_SENTINEL = "\x00__HANG__\x00"
