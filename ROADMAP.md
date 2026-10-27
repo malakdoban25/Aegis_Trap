@@ -16,29 +16,27 @@ Ordering principle: get a thin **end-to-end slice** working early (honeypot → 
 - [ ] Create the AWS account and set billing alarms **before** launching anything (AWS Budgets: alerts at $5, $25, $100).
 - [ ] Collect university requirements: supervisor expectations, report template, milestones **[Q8]**.
 
-## Phase 1 — SSH layer hardening (weeks 1–2, no open decisions)
+## Phase 1 — SSH layer (weeks 1–2)
 
-Findings from reviewing `Honeypot/ssh_server.py` (most severe first):
+Reviewed with Malak 2026-10-27. Rule: the SSH connection mechanism (banner, algorithms, host keys, channel types) changes only when Malak asks. Check the code before calling something broken.
 
-| # | Problem | Why it matters | Fix |
-|---|---------|----------------|-----|
-| 1 | Server banner is Paramiko's default (`SSH-2.0-paramiko_<version>`) | One `nc host 22` identifies the honeypot; Shodan-style scanners tag it | Set `transport.local_version` to the exact Ubuntu 22.04 OpenSSH string (capture it from a real 22.04 box; don't guess the patch number) |
-| 2 | Attacker-controlled username/password/command written raw to `auth.log` and the console | Log injection (newlines forge log lines) and terminal-escape injection into the operator's console. Breaks hard rule 2 | Write structured JSON only; escape control characters before any console print |
-| 3 | No `exec` channel support | `ssh user@host 'uname -a'` (very common in bots) fails, so those sessions are lost and the behaviour is a fingerprint | Add `check_channel_exec_request`; run the command through `get_response`; log it like a shell command |
-| 4 | Any password accepted on first try; only `password` auth advertised | Real OpenSSH advertises `publickey,password`; real Ubuntu **EC2** has password auth disabled by default, so the persona contradicts itself | Decide auth policy **[Q5]**; advertise `publickey,password`; log offered public keys (fingerprints are useful IOCs) |
-| 5 | KEX/cipher/MAC/host-key lists and order differ from OpenSSH; only an RSA host key | HASSH-server fingerprinting | Reorder Paramiko's security options to match OpenSSH where possible; add ECDSA + Ed25519 host keys. Paramiko cannot offer every OpenSSH algorithm: document as an honest limitation |
-| 6 | No SFTP/SCP subsystem | Malware uploads (high-value IOCs) are lost | Accept uploads into a quarantine dir: store, SHA-256, size cap, **never execute**; add file to the session VFS |
-| 7 | No resource limits (unbounded threads, no idle/auth timeout) | One script can exhaust the host | Cap concurrent sessions, per-IP limit, idle timeout, auth timeout, max line length |
-| 8 | Every username gets `/home/ubuntu` but the prompt shows the typed name | Easy inconsistency check (`pwd`, `echo $HOME`, `id`) | Map the session to one persona user consistently, or create a home per accepted user |
-| 9 | Hardcoded public IP `18.157.152.143` and fixed "Last login from 188.166.30.117" | Attacker compares `curl ifconfig.me` with the IP they connected to | Move persona values (public IP, hostname, region) to one config file set at deploy time |
-| 10 | Session ID = IP + second | Two sessions from one IP in the same second overwrite each other | Use `uuid4` |
-| 11 | Line editor ignores Ctrl+C, Ctrl+D, Tab | Humans notice immediately | Ctrl+C → `^C` + new prompt; Ctrl+D on empty line → logout; Tab → no-op bell |
-| 12 | `bedrock_analyzer` / `boto3` imported by `ssh_server.py` | Cloud SDK on the attacker-facing host (hard rule 3) | Reverted 2026-10-27: Bedrock stays in the honeypot (Malak; the reason was shell escape, see CLAUDE.md hard rule 5) |
-| 13 | Host key loaded at import time with no clear error; `datetime.utcnow()` deprecated | Confusing startup failure; future warnings | Clear error message; `datetime.now(timezone.utc)` |
+| # | Item | Status |
+|---|------|--------|
+| 1 | Server banner | **Waiting on Malak.** The original code sent Paramiko's default `SSH-2.0-paramiko_5.1.0` (checked live 2026-10-27); it now sends `SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18`. Keep or revert. |
+| 2 | Attacker text escaped in `auth.log` and the console | Done |
+| 3 | `exec` channels (`ssh host 'cmd'`) | **Waiting on Malak.** Already implemented; keep or remove. |
+| 4 | Auth policy | **Waiting on Malak** (meaning of "go along with it"). |
+| 5 | KEX/cipher/MAC lists and ECDSA/Ed25519 host keys | **Waiting on Malak.** Already implemented; keep or revert. |
+| 6 | SFTP uploads | Done 2026-10-27: `Honeypot/sftp_server.py`; files quarantined as `logs/uploads/<sha256>` (first 10 MB), never executed, visible in the VFS, recorded as `file_transfers`. Gap: the VFS keeps no file modes, so `chmod` is accepted but `ls -l` still shows `-rw-r--r--`. |
+| 7 | Resource limits | Done 2026-10-27: 100 connections total, 10 per IP (extra closed before the banner), 1 h idle timeout, 16384-character lines. |
+| 8 | Logged-in user | `id`, `whoami`, `w` show the login name (correct). **Waiting on Malak:** `$HOME`, `pwd`, `ls /home` and `/etc/passwd` still say `ubuntu` for any login name. |
+| 9 | Public IP | Not a problem: the fixed IP is the honeypot's Elastic IP; the attacker's own IP appears in `w`, `who`, `last`, `ss`, `lsof`. |
+| 10 | Unique session IDs | Done |
+| 11 | Ctrl+C, Ctrl+D, Tab | Done 2026-10-27. Also fixed: an empty Enter used to end the session. |
+| 12 | Bedrock in the honeypot | Not a problem; stays (see CLAUDE.md). |
+| 13 | `datetime.utcnow()` | Not a problem: works on Python 3.14 (deprecated, warning hidden by default). |
 
-Deliverable: `tests/test_ssh_fingerprint.py` (banner, algorithms, exec, Ctrl keys, log escaping) run against a local instance.
-
-**Status 2026-10-27:** done: 1 (banner), 2 (log/console escaping), 3 (exec channels), 5 (algorithm lists + ECDSA/Ed25519 keys; HASSH limitation documented), 10 (unique session IDs), Also fixed: only the last login attempt was kept per session. Open: 4 (waits on the auth-policy decision), 6, 7, 8, 9, 11, 13. Tests: `tests/test_ssh_layer.py`.
+Tests: `tests/test_ssh_layer.py`.
 
 ## Phase 2 — Live event stream (weeks 2–3)
 
