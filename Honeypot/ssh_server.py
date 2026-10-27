@@ -1,19 +1,58 @@
-import socket, sys, threading, os, time, random, json
+import socket, sys, threading, os, time, random, json, uuid
 import paramiko
 from datetime import datetime, timedelta
-from bedrock_analyzer import generate_report
+import events
 from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL, EXIT_SENTINEL
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-HOST_KEY = paramiko.RSAKey(filename=os.path.join(_HERE, "server.key"))
 SSH_PORT = 2222
+
+# ── Look like the persona's sshd, not Paramiko ──
+# Banner of Ubuntu 22.04's current openssh-server (1:8.9p1-3ubuntu0.18 on
+# launchpad, 2026-10-14). Bump it when Ubuntu ships a newer package, or the
+# MOTD's "0 updates can be applied" becomes a lie.
+SSH_BANNER = "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18"
+# OpenSSH 8.9's default server lists, in its order, keeping only what Paramiko
+# implements. Paramiko's own defaults would add mlkem768x25519 (OpenSSH 9.9+),
+# CBC ciphers and MD5 MACs, which an 8.9 server never offers. Paramiko lacks
+# sntrup761x25519, curve25519-sha256, group18, chacha20-poly1305 and umac,
+# so the algorithm fingerprint (HASSH) is close but not identical.
+SSH_KEX = ("curve25519-sha256@libssh.org", "ecdh-sha2-nistp256", "ecdh-sha2-nistp384",
+           "ecdh-sha2-nistp521", "diffie-hellman-group-exchange-sha256",
+           "diffie-hellman-group16-sha512", "diffie-hellman-group14-sha256")
+SSH_CIPHERS = ("aes128-ctr", "aes192-ctr", "aes256-ctr",
+               "aes128-gcm@openssh.com", "aes256-gcm@openssh.com")
+SSH_MACS = ("hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
+            "hmac-sha2-256", "hmac-sha2-512", "hmac-sha1")
+SSH_KEY_TYPES = ("rsa-sha2-512", "rsa-sha2-256", "ecdsa-sha2-nistp256", "ssh-ed25519")
+
+
+def _load_host_keys() -> list:
+    """RSA is required; ECDSA and Ed25519 are added when their files exist,
+    so the server offers the same three host keys as a stock sshd."""
+    keys = [paramiko.RSAKey(filename=os.path.join(_HERE, "server.key"))]
+    for cls, name in ((paramiko.ECDSAKey, "server_ecdsa.key"), (paramiko.Ed25519Key, "server_ed25519.key")):
+        path = os.path.join(_HERE, name)
+        if os.path.exists(path):
+            keys.append(cls(filename=path))
+    return keys
+
+
+HOST_KEYS = _load_host_keys()
 
 LOGS_DIR = "logs"
 AUTH_LOG = os.path.join(LOGS_DIR, "auth.log")
 SESSIONS_DIR = os.path.join(LOGS_DIR, "sessions")
-REPORTS_DIR = os.path.join(LOGS_DIR, "reports")
 
 AUTH_LOG_LOCK = threading.Lock()
+
+
+def _safe(text) -> str:
+    """Attacker-controlled text for a log line or the operator's console:
+    control characters (newlines, ANSI escapes) become visible escapes, so a
+    username can't forge log lines or drive the operator's terminal. "|" is
+    escaped too because auth.log uses it as the field separator."""
+    return str(text).encode("unicode_escape").decode("ascii").replace("|", "\\x7c")
 
 
 # Honeypot persona context — embedded into every session JSON so the analyst
@@ -228,18 +267,24 @@ def _write_auth_log(timestamp: str, ip: str, username: str, password: str, resul
     with AUTH_LOG_LOCK:
         try:
             with open(AUTH_LOG, "a", encoding="utf-8") as f:
-                f.write(f"{timestamp} | {ip} | {username}:{password} | {result}\n")
+                f.write(f"{timestamp} | {ip} | {_safe(username)}:{_safe(password)} | {result}\n")
         except OSError as e:
             print(f"[auth.log] write failed: {e}")
 
 
-def _run_bedrock_report(session_data: dict) -> None:
-    """Run Bedrock analysis in a background thread; never raises."""
-    try:
-        generate_report(session_data, REPORTS_DIR)
-    except Exception as e:
-        sid = session_data.get("session_id", "unknown")
-        print(f"[Bedrock Analyzer] unhandled error for {sid}: {e}")
+def _no_tty_password_failure(command: str, response: str) -> str:
+    """What a password-prompting command prints when run via `ssh host 'cmd'`."""
+    base = command.split()[0] if command.split() else ""
+    if base == "su":
+        return "su: must be run from a terminal"  # [verify]
+    if "==== AUTHENTICATING FOR" in response:
+        # polkit can't open a tty agent ([real] capture made without a tty)
+        failure = [ln for ln in response.split("\n") if ln.startswith("Failed to ")]
+        tail = response.split("\n")[-1] if response.split("\n")[-1].startswith("See system logs") else ""
+        msg = failure[-1].replace("Access denied", "Interactive authentication required.") if failure else ""
+        return "\n".join(["Failed to open /dev/tty: No such device or address"] * 2 + [msg] + ([tail] if tail else []))
+    before, after = response.split(PASSWORD_SENTINEL, 1)
+    return before + "\n" + after
 
 
 class SSHServerHandler(paramiko.ServerInterface):
@@ -249,6 +294,12 @@ class SSHServerHandler(paramiko.ServerInterface):
         self.username = "user"
         self.password = ""
         self.client_addr = client_addr  # (ip, port) tuple
+        ip_safe = client_addr[0].replace(".", "_").replace(":", "_") if client_addr else "unknown"
+        # Unique even for two connections from one IP in the same second.
+        self.session_id = f"{ip_safe}_{datetime.now():%Y-%m-%d_%H-%M-%S}_{uuid.uuid4().hex[:8]}"
+        # Set once the client asks for a shell or an exec command.
+        self.request_ready = threading.Event()
+        self.exec_command = None
         self._auth_history: list = []
         # In-memory transcript: list of {timestamp, command, response}.
         self._transcript: list = []
@@ -265,6 +316,14 @@ class SSHServerHandler(paramiko.ServerInterface):
 
     def check_channel_shell_request(self, channel):
         self.channel = channel
+        self.request_ready.set()
+        return True
+
+    def check_channel_exec_request(self, channel, command):
+        # `ssh host 'uname -a'`: bots often run their whole script this way.
+        self.channel = channel
+        self.exec_command = command.decode("utf-8", errors="replace")
+        self.request_ready.set()
         return True
 
     def check_channel_pty_request(self, channel, term, width, height, pixelwidth, pixelheight, modes):
@@ -296,30 +355,20 @@ class SSHServerHandler(paramiko.ServerInterface):
         ts = datetime.now().isoformat()
 
         # Block root login — Ubuntu EC2 instances disable PermitRootLogin by default
-        if username == "root":
-            attempt_entry = {
-                "timestamp": ts,
-                "username": username,
-                "password": password,
-                "result": "REJECTED",
-            }
-            self._auth_history = [attempt_entry]
-            print(f"Auth REJECTED (root login blocked): {username}:{password} from {ip_str}")
-            _write_auth_log(ts, ip_str, username, password, "REJECTED")
-            return paramiko.AUTH_FAILED
-
-        attempt_entry = {
+        result = "REJECTED" if username == "root" else "ACCEPTED"
+        self._auth_history.append({
             "timestamp": ts,
             "username": username,
             "password": password,
-            "result": "ACCEPTED",
-        }
-        self._auth_history = [attempt_entry]
-
-        print(f"Auth ACCEPTED: {username}:{password} from {ip_str}")
-        _write_auth_log(ts, ip_str, username, password, "ACCEPTED")
-
-        return paramiko.AUTH_SUCCESSFUL
+            "result": result,
+        })
+        note = " (root login blocked)" if result == "REJECTED" else ""
+        print(f"Auth {result}{note}: {_safe(username)}:{_safe(password)} from {ip_str}")
+        _write_auth_log(ts, ip_str, username, password, result)
+        events.emit("auth", session_id=self.session_id, timestamp=ts, src_ip=ip_str,
+                    src_port=self.client_addr[1] if self.client_addr else 0,
+                    username=username, password=password, result=result)
+        return paramiko.AUTH_FAILED if result == "REJECTED" else paramiko.AUTH_SUCCESSFUL
 
     def _record_turn(self, command: str, response: str, typed_password: str | None = None) -> None:
         """Append one command/response pair to the in-memory transcript."""
@@ -331,6 +380,8 @@ class SSHServerHandler(paramiko.ServerInterface):
         if typed_password is not None:
             turn["typed_password"] = typed_password
         self._transcript.append(turn)
+        # Live feed for the insight model and dashboard (never blocks).
+        events.emit("command", session_id=self.session_id, seq=len(self._transcript), **turn)
 
     def _build_session_data(self, session_id: str, start_dt: datetime, end_dt: datetime) -> dict:
         """Assemble the structured session document written to disk and sent to Bedrock."""
@@ -358,19 +409,71 @@ class SSHServerHandler(paramiko.ServerInterface):
             "transcript": self._transcript,
         }
 
-    def handle_shell(self):
-        os.makedirs(SESSIONS_DIR, exist_ok=True)
-        os.makedirs(REPORTS_DIR, exist_ok=True)
+    def _start_session(self, mode: str) -> datetime:
+        """Create the session VFS and announce the session on the live feed.
 
-        ip_safe = self.client_addr[0].replace(".", "_") if self.client_addr else "unknown"
-        timestamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
-        session_id = f"{ip_safe}_{timestamp}"
-        session_json_path = os.path.join(SESSIONS_DIR, f"{session_id}.json")
-
+        One SSH connection is one session, even when the client opens several
+        channels (e.g. one exec per command); later channels share the VFS."""
+        if getattr(self, "session_start", None) is not None:
+            return self.session_start
         # Per-session isolated VFS
         self.session_vfs = create_session_vfs()
         # Propagate the client's terminal width so `ls` columns match its window.
         self.session_vfs.term_width = getattr(self, "term_width", 80)
+        start = datetime.now()
+        events.emit("session_start", session_id=self.session_id, timestamp=start.isoformat(),
+                    mode=mode, src_ip=self.client_addr[0] if self.client_addr else "unknown",
+                    src_port=self.client_addr[1] if self.client_addr else 0, username=self.username)
+        self.session_start = start
+        return start
+
+    def finish_session(self) -> None:
+        """Write the session JSON and send the whole session for the report."""
+        if getattr(self, "session_start", None) is None:
+            return  # authenticated but never opened a shell/exec: nothing to report
+        session_data = self._build_session_data(self.session_id, self.session_start, datetime.now())
+        os.makedirs(SESSIONS_DIR, exist_ok=True)
+        session_json_path = os.path.join(SESSIONS_DIR, f"{self.session_id}.json")
+        try:
+            with open(session_json_path, "w", encoding="utf-8") as f:
+                json.dump(session_data, f, indent=2, default=str)
+            print(f"[Session] Wrote {session_json_path}")
+        except OSError as e:
+            print(f"[Session] Failed to write session JSON: {e}")
+        # The report is written by the backend, outside the honeypot, from
+        # this event. No cloud credentials live on the honeypot host.
+        events.emit("session_end", session_id=self.session_id, session=session_data)
+        self.event.set()
+
+    def handle_exec(self):
+        """`ssh host 'cmd'`: run once through the same deterministic shell, no MOTD/prompt."""
+        self._start_session("exec")
+        command = self.exec_command.strip()
+        print("EXEC:", _safe(command))
+        response = get_response(command, username=self.username, client_ip=self.client_addr[0],
+                                client_port=self.client_addr[1], vfs=self.session_vfs)
+        # No terminal here: tools that would prompt for a password fail the way
+        # they do without a tty, and hangs end at once.
+        if PASSWORD_SENTINEL in response:
+            response = _no_tty_password_failure(command, response)
+        for sentinel in (EXIT_SENTINEL, "\x00__HANG__\x00"):
+            response = response.replace(sentinel, "")
+        self._record_turn(command, response)
+        try:
+            if response:
+                self.channel.sendall((response + "\n").encode("utf-8"))
+            status = 127 if response.endswith("command not found") else 0
+            self.channel.send_exit_status(status)
+        except Exception as e:
+            print("Channel error:", e)
+        finally:
+            try:
+                self.channel.close()
+            except Exception:
+                pass
+
+    def handle_shell(self):
+        self._start_session("shell")
 
         # Seed the up/down readline recall buffer from the seeded .bash_history
         # in the VFS — matches real bash behavior where a fresh SSH session can
@@ -378,8 +481,6 @@ class SSHServerHandler(paramiko.ServerInterface):
         _home = self.session_vfs._get_dir("/home/ubuntu")
         _hist_seed = _home.contents.get(".bash_history", "") if _home else ""
         self._line_history = [ln for ln in _hist_seed.splitlines() if ln.strip()]
-
-        session_start = datetime.now()
 
         # MOTD banner — mirrors the live landscape-sysinfo banner on a real
         # Ubuntu AWS instance. All figures are pinned to our persona and the
@@ -441,7 +542,7 @@ class SSHServerHandler(paramiko.ServerInterface):
                     # disconnected or empty line
                     break
 
-                print("CMD:", command)
+                print("CMD:", _safe(command))
 
                 # Append to readline recall buffer (HISTCONTROL=ignoredups semantics).
                 # Done here — after the empty/disconnect guard, before exit/sudo
@@ -575,49 +676,58 @@ class SSHServerHandler(paramiko.ServerInterface):
         except Exception:
             pass
 
-        session_end = datetime.now()
 
-        # Write structured session JSON
-        session_data = self._build_session_data(session_id, session_start, session_end)
-        try:
-            with open(session_json_path, "w", encoding="utf-8") as f:
-                json.dump(session_data, f, indent=2, default=str)
-            print(f"[Session] Wrote {session_json_path}")
-        except OSError as e:
-            print(f"[Session] Failed to write session JSON: {e}")
-
-        # Kick off Bedrock analyst report in background — don't block disconnect
-        threading.Thread(
-            target=_run_bedrock_report,
-            args=(session_data,),
-            daemon=True,
-        ).start()
-
-        self.event.set()
+# A client that opened exec channels may open more on the same connection;
+# give up after this long with no new channel.
+CHANNEL_IDLE_TIMEOUT = 300
 
 
 def handleConnection(client, client_addr):
     transport = paramiko.Transport(client)
-    transport.add_server_key(HOST_KEY)
+    server_handler = None
+    try:
+        transport.local_version = SSH_BANNER
+        opts = transport.get_security_options()
+        opts.kex = SSH_KEX
+        opts.ciphers = SSH_CIPHERS
+        opts.digests = SSH_MACS
+        opts.key_types = SSH_KEY_TYPES
+        for key in HOST_KEYS:
+            transport.add_server_key(key)
 
-    server_handler = SSHServerHandler(client_addr)
-    transport.start_server(server=server_handler)
+        server_handler = SSHServerHandler(client_addr)
+        transport.start_server(server=server_handler)
 
-    channel = transport.accept(20)
-    if channel is None:
+        first_wait = 20
+        while transport.is_active():
+            channel = transport.accept(first_wait or CHANNEL_IDLE_TIMEOUT)
+            if channel is None:
+                break
+            first_wait = 0
+            server_handler.channel = channel
+            server_handler.request_ready.clear()
+            server_handler.exec_command = None
+            # Wait for the client to say what it wants on the channel.
+            if not server_handler.request_ready.wait(10):
+                break
+            if server_handler.exec_command is not None:
+                server_handler.handle_exec()
+            else:
+                server_handler.handle_shell()
+                break  # leaving the shell ends the connection, as with sshd
+    except Exception as e:
+        # Scanners often drop mid-handshake; keep one quiet line per connection.
+        print(f"[Conn {client_addr[0]}] closed: {_safe(type(e).__name__)}: {_safe(e)}")
+    finally:
         transport.close()
-        return
-
-    server_handler.channel = channel
-    server_handler.handle_shell()
-    transport.close()
+        if server_handler is not None:
+            server_handler.finish_session()
 
 
 def start_ssh_server():
     # Ensure logs directory layout exists
     os.makedirs(LOGS_DIR, exist_ok=True)
     os.makedirs(SESSIONS_DIR, exist_ok=True)
-    os.makedirs(REPORTS_DIR, exist_ok=True)
 
     try:
         server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

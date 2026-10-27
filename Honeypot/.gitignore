@@ -15,9 +15,8 @@ __pycache__/
 logs/
 *.log
 
-# SSH host key (do not commit)
+# SSH host keys (do not commit)
 server.key
 server.key.pub
-
-# Graphify output cache
-graphify-out/cache/
+server_*.key
+server_*.key.pub

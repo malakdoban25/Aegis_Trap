@@ -1,6 +1,6 @@
 # Aegis-Trap Roadmap
 
-Status snapshot: 2026-10-24. Hard deadline: discussion Jan/Feb 2027 (~13 weeks).
+Status snapshot: 2026-10-24 (Phases 1–3 updated 2026-10-27). Hard deadline: discussion Jan/Feb 2027 (~13 weeks).
 Items marked **[Qn]** wait on a decision (questions at the end). Everything else can start now.
 
 Ordering principle: get a thin **end-to-end slice** working early (honeypot → live events → stub insights → dashboard → report), then deepen each part. The insight model is the biggest schedule risk, so the rest of the pipeline must not wait for it.
@@ -38,16 +38,16 @@ Findings from reviewing `Honeypot/ssh_server.py` (most severe first):
 
 Deliverable: `tests/test_ssh_fingerprint.py` (banner, algorithms, exec, Ctrl keys, log escaping) run against a local instance.
 
-## Phase 2 — Live event logging (weeks 2–3) **[Q1]**
+**Status 2026-10-27:** done: 1 (banner), 2 (log/console escaping), 3 (exec channels), 5 (algorithm lists + ECDSA/Ed25519 keys; HASSH limitation documented), 10 (unique session IDs), 12 (Bedrock out of the honeypot). Also fixed: only the last login attempt was kept per session. Open: 4 (waits on the auth-policy decision), 6, 7, 8, 9, 11, 13. Tests: `tests/test_ssh_layer.py`.
 
-Today: `auth.log` (text), `unknown_commands.log` and `fallback_commands.log` (JSONL), and the full session JSON written **only at disconnect**. A crash loses the whole session.
+## Phase 2 — Live event stream (weeks 2–3)
 
-- [ ] One event schema (versioned JSON): `auth_attempt`, `session_start`, `command` (command, response, cwd, timestamps, handler tier), `fallback_hit`, `file_upload`, `session_end`.
-- [ ] Honeypot appends each event to one JSONL file and flushes immediately. Writing is fire-and-forget: a full disk or dead consumer never blocks the attacker's session.
-- [ ] A shipper **outside** the honeypot container tails that file and forwards it to the collector. The honeypot itself holds no credentials and opens no outbound connections (hard rule 3).
-- [ ] Collector stores events in a database and exposes a live feed (the dashboard and insight worker subscribe to it).
-- [ ] Keep writing the session JSON at disconnect, rebuilt from events, for the report step.
-- [ ] Log rotation and size caps (logging volume costs money on AWS).
+Decided 2026-10-24: no database and no stored live logs; each command is pushed live, the whole session is sent at the end.
+
+- [x] Honeypot pushes `auth`, `session_start`, `command` and `session_end` events as JSON over HTTP to `AEGIS_EVENT_URL` (`Honeypot/events.py`). Fire-and-forget: bounded queue, background thread, reply ignored; a dead backend never blocks the attacker (measured). No credentials on the honeypot.
+- [ ] Backend receiver on the same instance (FastAPI): accepts events, feeds the insight worker and the dashboard (Server-Sent Events), runs the report on `session_end`.
+- [ ] Firewall so the honeypot container can reach only that one endpoint.
+- [ ] Event-schema version field and a short schema doc for the thesis.
 
 ## Phase 3 — Deterministic coverage from the dataset (weeks 2–6, runs alongside)
 

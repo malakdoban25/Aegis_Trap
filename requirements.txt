@@ -1,5 +1,5 @@
-# Core runtime dependencies for the SSH honeypot.
-# All attacker-facing responses are deterministic; no local model is loaded.
+# Honeypot runtime dependencies (attacker-facing host).
+# All attacker-facing responses are deterministic; no model and no cloud SDK
+# run here. The report step lives in backend/ (see backend/requirements.txt).
 
-paramiko           # SSH server implementation
-boto3              # AWS Bedrock post-session analyst reports (optional; to be moved off the honeypot host)
+paramiko==5.1.0    # SSH server implementation (tested 2026-10-23, Python 3.14)
