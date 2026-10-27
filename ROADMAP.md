@@ -33,12 +33,12 @@ Findings from reviewing `Honeypot/ssh_server.py` (most severe first):
 | 9 | Hardcoded public IP `18.157.152.143` and fixed "Last login from 188.166.30.117" | Attacker compares `curl ifconfig.me` with the IP they connected to | Move persona values (public IP, hostname, region) to one config file set at deploy time |
 | 10 | Session ID = IP + second | Two sessions from one IP in the same second overwrite each other | Use `uuid4` |
 | 11 | Line editor ignores Ctrl+C, Ctrl+D, Tab | Humans notice immediately | Ctrl+C → `^C` + new prompt; Ctrl+D on empty line → logout; Tab → no-op bell |
-| 12 | `bedrock_analyzer` / `boto3` imported by `ssh_server.py` | Cloud SDK on the attacker-facing host (hard rule 3) | Remove import; report moves to Phase 7 |
+| 12 | `bedrock_analyzer` / `boto3` imported by `ssh_server.py` | Cloud SDK on the attacker-facing host (hard rule 3) | Reverted 2026-10-27: Bedrock stays in the honeypot (Malak; the reason was shell escape, see CLAUDE.md hard rule 5) |
 | 13 | Host key loaded at import time with no clear error; `datetime.utcnow()` deprecated | Confusing startup failure; future warnings | Clear error message; `datetime.now(timezone.utc)` |
 
 Deliverable: `tests/test_ssh_fingerprint.py` (banner, algorithms, exec, Ctrl keys, log escaping) run against a local instance.
 
-**Status 2026-10-27:** done: 1 (banner), 2 (log/console escaping), 3 (exec channels), 5 (algorithm lists + ECDSA/Ed25519 keys; HASSH limitation documented), 10 (unique session IDs), 12 (Bedrock out of the honeypot). Also fixed: only the last login attempt was kept per session. Open: 4 (waits on the auth-policy decision), 6, 7, 8, 9, 11, 13. Tests: `tests/test_ssh_layer.py`.
+**Status 2026-10-27:** done: 1 (banner), 2 (log/console escaping), 3 (exec channels), 5 (algorithm lists + ECDSA/Ed25519 keys; HASSH limitation documented), 10 (unique session IDs), Also fixed: only the last login attempt was kept per session. Open: 4 (waits on the auth-policy decision), 6, 7, 8, 9, 11, 13. Tests: `tests/test_ssh_layer.py`.
 
 ## Phase 2 — Live event stream (weeks 2–3)
 
@@ -87,7 +87,7 @@ The honeypot is a simulation: no attacker input is ever executed, so there is no
 
 ## Phase 7 — Threat report service (weeks 6–8)
 
-- [x] Move `bedrock_analyzer.py` to the backend (`backend/report/`); `boto3` removed from the honeypot's requirements. Open: credentials via an IAM role on the instance.
+- [x] Report stays in the honeypot: `Honeypot/bedrock_analyzer.py` runs at session end in a background thread. Open: credentials via an IAM role on the instance.
 - [ ] Prompt-injection hardening: the transcript is wrapped as data, the system prompt says so, backtick fences can't be closed by attacker text, and output is checked against the report template.
 - [ ] Input = commands + validated insights; output = MITRE ATT&CK + Cyber Kill Chain report.
 - [ ] Free fallback: deterministic report built from insights and a fixed command→ATT&CK mapping table (always works, no API).
