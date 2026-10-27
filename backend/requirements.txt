@@ -1,5 +1,0 @@
-# Backend dependencies (never installed on, or reachable from, the honeypot).
-# Not pinned yet: pin to a tested version when the backend service is built.
-# Latest on PyPI when checked (2026-10-27): boto3 1.43.119, untested here.
-
-boto3              # AWS Bedrock threat reports (backend/report/bedrock_analyzer.py)

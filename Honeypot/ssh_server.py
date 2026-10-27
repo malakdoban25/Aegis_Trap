@@ -2,6 +2,7 @@ import socket, sys, threading, os, time, random, json, uuid
 import paramiko
 from datetime import datetime, timedelta
 import events
+from bedrock_analyzer import generate_report
 from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL, EXIT_SENTINEL
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +44,7 @@ HOST_KEYS = _load_host_keys()
 LOGS_DIR = "logs"
 AUTH_LOG = os.path.join(LOGS_DIR, "auth.log")
 SESSIONS_DIR = os.path.join(LOGS_DIR, "sessions")
+REPORTS_DIR = os.path.join(LOGS_DIR, "reports")
 
 AUTH_LOG_LOCK = threading.Lock()
 
@@ -262,6 +264,15 @@ def _readline_echo(channel, prompt: str, history: list | None = None) -> str:
                 channel.send(f"\x1b[{move_back}D")
 
 
+def _run_bedrock_report(session_data: dict) -> None:
+    """Run Bedrock analysis in a background thread; never raises."""
+    try:
+        generate_report(session_data, REPORTS_DIR)
+    except Exception as e:
+        sid = session_data.get("session_id", "unknown")
+        print(f"[Bedrock Analyzer] unhandled error for {sid}: {e}")
+
+
 def _write_auth_log(timestamp: str, ip: str, username: str, password: str, result: str) -> None:
     """Append a single line to the global auth.log (Cowrie-style)."""
     with AUTH_LOG_LOCK:
@@ -440,8 +451,12 @@ class SSHServerHandler(paramiko.ServerInterface):
             print(f"[Session] Wrote {session_json_path}")
         except OSError as e:
             print(f"[Session] Failed to write session JSON: {e}")
-        # The report is written by the backend, outside the honeypot, from
-        # this event. No cloud credentials live on the honeypot host.
+        # Kick off Bedrock analyst report in background — don't block disconnect
+        threading.Thread(
+            target=_run_bedrock_report,
+            args=(session_data,),
+            daemon=True,
+        ).start()
         events.emit("session_end", session_id=self.session_id, session=session_data)
         self.event.set()
 
@@ -728,6 +743,7 @@ def start_ssh_server():
     # Ensure logs directory layout exists
     os.makedirs(LOGS_DIR, exist_ok=True)
     os.makedirs(SESSIONS_DIR, exist_ok=True)
+    os.makedirs(REPORTS_DIR, exist_ok=True)
 
     try:
         server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

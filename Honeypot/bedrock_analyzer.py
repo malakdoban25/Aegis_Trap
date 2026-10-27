@@ -178,8 +178,7 @@ def _naive_timestamp(value: Optional[str]) -> Optional[datetime]:
 
 
 def _unknown_log_path() -> str:
-    # The honeypot's unknown-command log, if the backend has a copy of it.
-    return os.environ.get("AEGIS_UNKNOWN_LOG", "")
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "unknown_commands.log")
 
 
 def _session_unknown_events(session_data: dict) -> list:
