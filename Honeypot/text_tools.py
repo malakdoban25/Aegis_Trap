@@ -15,6 +15,14 @@ TEXT_TOOLS = {"grep", "egrep", "fgrep", "head", "tail", "wc"}
 ENOENT = "No such file or directory"
 EISDIR = "Is a directory"
 EACCES = "Permission denied"
+EIO = "Input/output error"
+
+# Process memory files: they exist, but reading from offset 0 (unmapped) fails.
+_PROC_MEM = re.compile(r"^/proc/(?:self|thread-self|\d+)/mem$")
+
+
+def is_proc_mem(abs_path: str) -> bool:
+    return bool(_PROC_MEM.match(abs_path))
 
 
 @dataclass
@@ -42,6 +50,8 @@ class FileSource:
         full = self.vfs._resolve_path(path)
         if self.denied(full):
             return None, EACCES
+        if is_proc_mem(full):
+            return None, EIO
         sp = self.special(full)
         if sp is not None:
             return sp, None

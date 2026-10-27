@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import shlex
@@ -8,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from vfs import VirtualFileSystem
 from shell_utils import extract_base_cmd
 import text_tools
+import net_tools
 
 
 PERSONA_DATA = {
@@ -1645,6 +1647,227 @@ def _fmt_df():
     )
 
 
+# ===== Generic df (any flag combination / path) =====
+# One row per mount, in mount order, from the real 22.04 capture (`df -a`,
+# `df -i`, `df -m`, `df -hT`). Sizes are stored as displayed because the
+# real tool rounds from bytes, which the 1K figures can't reproduce.
+#   (source, fstype, mount, shown_by_default,
+#    1K (size, used, avail), pct, -h, -H, -m, inodes (total, used, free, pct), -ih)
+_Z3 = ("0", "0", "0")
+_DF_MOUNTS = [
+    ("/dev/root", "ext4", "/", True, ("20134592", "2108928", "18009280"), "11%",
+     ("20G", "2.1G", "18G"), ("21G", "2.2G", "19G"), ("19663", "2060", "17588"),
+     ("2580480", "76947", "2503533", "3%"), ("2.5M", "76K", "2.4M")),
+    ("devtmpfs", "devtmpfs", "/dev", False, ("968068", "0", "968068"), "0%",
+     ("946M", "0", "946M"), ("992M", "0", "992M"), ("946", "0", "946"),
+     ("242017", "418", "241599", "1%"), ("237K", "418", "236K")),
+    ("proc", "proc", "/proc", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("sysfs", "sysfs", "/sys", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("securityfs", "securityfs", "/sys/kernel/security", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("tmpfs", "tmpfs", "/dev/shm", True, ("978184", "0", "978184"), "0%",
+     ("956M", "0", "956M"), ("1.1G", "0", "1.1G"), ("956", "0", "956"),
+     ("244546", "2", "244544", "1%"), ("239K", "2", "239K")),
+    ("devpts", "devpts", "/dev/pts", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("tmpfs", "tmpfs", "/run", True, ("391276", "872", "390404"), "1%",
+     ("383M", "872K", "382M"), ("401M", "893k", "400M"), ("383", "1", "382"),
+     ("819200", "602", "818598", "1%"), ("800K", "602", "800K")),
+    ("tmpfs", "tmpfs", "/run/lock", True, ("5120", "0", "5120"), "0%",
+     ("5.0M", "0", "5.0M"), ("5.3M", "0", "5.3M"), ("5", "0", "5"),
+     ("244546", "3", "244543", "1%"), ("239K", "3", "239K")),
+    ("cgroup2", "cgroup2", "/sys/fs/cgroup", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("pstore", "pstore", "/sys/fs/pstore", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("efivarfs", "efivarfs", "/sys/firmware/efi/efivars", True, ("128", "4", "120"), "3%",
+     ("128K", "3.6K", "120K"), ("132k", "3.7k", "123k"), ("1", "1", "1"),
+     ("0", "0", "0", "-"), _Z3),
+    ("bpf", "bpf", "/sys/fs/bpf", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("systemd-1", "autofs", "/proc/sys/fs/binfmt_misc", False, ("-", "-", "-"), "-",
+     ("-", "-", "-"), ("-", "-", "-"), ("-", "-", "-"), ("-", "-", "-", "-"), ("-", "-", "-")),
+    ("debugfs", "debugfs", "/sys/kernel/debug", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("hugetlbfs", "hugetlbfs", "/dev/hugepages", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("mqueue", "mqueue", "/dev/mqueue", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("tracefs", "tracefs", "/sys/kernel/tracing", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("fusectl", "fusectl", "/sys/fs/fuse/connections", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("configfs", "configfs", "/sys/kernel/config", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("ramfs", "ramfs", "/run/credentials/systemd-sysusers.service", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("/dev/loop3", "squashfs", "/snap/lxd/36918", False, ("93696", "93696", "0"), "100%",
+     ("92M", "92M", "0"), ("96M", "96M", "0"), ("92", "92", "0"), ("843", "843", "0", "100%"), ("843", "843", "0")),
+    ("/dev/loop0", "squashfs", "/snap/amazon-ssm-agent/12322", False, ("28544", "28544", "0"), "100%",
+     ("28M", "28M", "0"), ("30M", "30M", "0"), ("28", "28", "0"), ("16", "16", "0", "100%"), ("16", "16", "0")),
+    ("/dev/loop2", "squashfs", "/snap/core20/2686", False, ("65408", "65408", "0"), "100%",
+     ("64M", "64M", "0"), ("67M", "67M", "0"), ("64", "64", "0"), ("11906", "11906", "0", "100%"), ("12K", "12K", "0")),
+    ("/dev/loop1", "squashfs", "/snap/core22/2292", False, ("75776", "75776", "0"), "100%",
+     ("74M", "74M", "0"), ("78M", "78M", "0"), ("74", "74", "0"), ("11953", "11953", "0", "100%"), ("12K", "12K", "0")),
+    ("/dev/loop4", "squashfs", "/snap/snapd/25935", False, ("49280", "49280", "0"), "100%",
+     ("49M", "49M", "0"), ("51M", "51M", "0"), ("49", "49", "0"), ("651", "651", "0", "100%"), ("651", "651", "0")),
+    ("/dev/nvme0n1p15", "vfat", "/boot/efi", True, ("106832", "6194", "100638"), "6%",
+     ("105M", "6.1M", "99M"), ("110M", "6.4M", "104M"), ("105", "7", "99"),
+     ("0", "0", "0", "-"), _Z3),
+    ("binfmt_misc", "binfmt_misc", "/proc/sys/fs/binfmt_misc", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("tmpfs", "tmpfs", "/run/snapd/ns", False, ("391276", "872", "390404"), "1%",
+     ("383M", "872K", "382M"), ("401M", "893k", "400M"), ("383", "1", "382"),
+     ("819200", "602", "818598", "1%"), ("800K", "602", "800K")),
+    ("nsfs", "nsfs", "/run/snapd/ns/lxd.mnt", False, _Z3, "-", _Z3, _Z3, _Z3, ("0", "0", "0", "-"), _Z3),
+    ("tmpfs", "tmpfs", "/run/user/1000", True, ("195636", "4", "195632"), "1%",
+     ("192M", "4.0K", "192M"), ("201M", "4.1k", "201M"), ("192", "1", "192"),
+     ("48909", "25", "48884", "1%"), ("48K", "25", "48K")),
+]
+
+_DF_SHORT = {"a": "all", "h": "human", "H": "si", "i": "inodes", "k": "k", "l": "local",
+             "m": "m", "P": "posix", "T": "type"}
+_DF_LONG = {"all": "all", "human-readable": "human", "si": "si", "inodes": "inodes",
+            "local": "local", "portability": "posix", "print-type": "type", "total": "total"}
+_DF_TRY = "Try 'df --help' for more information."  # [real]
+
+
+def _df_human(kib: int, si: bool = False) -> str:
+    """coreutils -h/-H rounding: round up, one decimal below 10."""
+    base = 1000 if si else 1024
+    val = kib * 1024
+    units = ["", "k" if si else "K", "M", "G", "T"]
+    i = 0
+    while val >= base and i < len(units) - 1:
+        val /= base
+        i += 1
+    if i == 0:
+        return str(int(val))
+    if val < 10:
+        tenths = math.ceil(val * 10 - 1e-9)
+        if tenths >= 100:
+            return f"{tenths // 10}{units[i]}"
+        return f"{tenths / 10:.1f}{units[i]}"
+    return f"{math.ceil(val - 1e-9)}{units[i]}"
+
+
+def _fmt_df_generic(cmdline: str, vfs) -> str | None:
+    """df with any combination of -ahHiklmPT, -t/-x TYPE, --total and paths."""
+    parsed = text_tools.strip_redirects(cmdline)
+    if parsed is None:
+        return None
+    argv, stderr_hidden = parsed
+    out = _df_run(argv, vfs)
+    if stderr_hidden and out is not None:
+        out = "\n".join(ln for ln in out.split("\n") if not ln.startswith("df: ") and not ln.startswith("Try 'df"))
+    return out
+
+
+def _df_run(argv: list, vfs) -> str | None:
+    opts, include, exclude, paths = set(), set(), set(), []
+    i = 1
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--":
+            paths.extend(argv[i + 1:])
+            break
+        if tok.startswith("--"):
+            name, eq, value = tok[2:].partition("=")
+            if name in _DF_LONG:
+                opts.add(_DF_LONG[name])
+            elif name in ("type", "exclude-type"):
+                if not eq:
+                    if i + 1 >= len(argv):
+                        return f"df: option '--{name}' requires an argument\n{_DF_TRY}"
+                    i += 1
+                    value = argv[i]
+                (include if name == "type" else exclude).add(value)
+            else:
+                return f"df: unrecognized option '{tok}'\n{_DF_TRY}"  # [real]
+        elif tok.startswith("-") and tok != "-":
+            j = 1
+            while j < len(tok):
+                c = tok[j]
+                if c in _DF_SHORT:
+                    opts.add(_DF_SHORT[c])
+                elif c in "tx":
+                    value = tok[j + 1:]
+                    if not value:
+                        if i + 1 >= len(argv):
+                            return f"df: option requires an argument -- '{c}'\n{_DF_TRY}"
+                        i += 1
+                        value = argv[i]
+                    (include if c == "t" else exclude).add(value)
+                    break
+                else:
+                    return f"df: invalid option -- '{c}'\n{_DF_TRY}"  # [real]
+                j += 1
+        else:
+            paths.append(tok)
+        i += 1
+
+    # Size style: the last of -h/-H/-k/-m wins in real df; order rarely matters here.
+    style = "h" if "human" in opts else "H" if "si" in opts else "m" if "m" in opts else "k"
+    inodes = "inodes" in opts
+
+    rows, errors = [], []
+    if paths:
+        for p in paths:
+            full = vfs._resolve_path(p)
+            d, name, _ = vfs._resolve_file(p)
+            exists = vfs._get_dir(full) is not None or (d is not None and name in d.files) \
+                or full.startswith(("/proc", "/sys", "/dev"))
+            if not exists:
+                shown = p if re.fullmatch(r"[\w./:+@%,=-]+", p) else "'" + p.replace("'", "'\\''") + "'"
+                errors.append(f"df: {shown}: No such file or directory")  # [real]
+                continue
+            # The deepest mount point containing the path; on a tie the
+            # later mount (the one on top) wins.
+            best = None
+            for m in _DF_MOUNTS:
+                if (m[2] == "/" or full == m[2] or full.startswith(m[2] + "/")) and \
+                        (best is None or len(m[2]) >= len(best[2])):
+                    best = m
+            rows.append(best)
+    else:
+        rows = [m for m in _DF_MOUNTS if "all" in opts or m[3]]
+    rows = [m for m in rows if (not include or m[1] in include) and m[1] not in exclude]
+
+    if inodes:
+        head = ["Filesystem"] + (["Type"] if "type" in opts else []) + ["Inodes", "IUsed", "IFree", "IUse%", "Mounted on"]
+    else:
+        size_h = {"h": "Size", "H": "Size", "m": "1M-blocks", "k": "1024-blocks" if "posix" in opts else "1K-blocks"}[style]
+        head = (["Filesystem"] + (["Type"] if "type" in opts else [])
+                + [size_h, "Used", "Avail" if style in "hH" else "Available",
+                   "Capacity" if "posix" in opts else "Use%", "Mounted on"])
+
+    table = []
+    for m in rows:
+        if inodes:
+            vals = list(m[10]) + [m[9][3]] if style in "hH" else list(m[9])
+        else:
+            vals = list({"k": m[4], "h": m[6], "H": m[7], "m": m[8]}[style]) + [m[5]]
+        table.append([m[0]] + ([m[1]] if "type" in opts else []) + vals + [m[2]])
+
+    if "total" in opts and rows and not inodes:
+        def num(x):
+            return int(x) if x.isdigit() else 0
+        tot = [sum(num(m[4][k]) for m in rows) for k in range(3)]
+        pct = f"{-(-tot[1] * 100 // (tot[1] + tot[2]))}%" if tot[1] + tot[2] else "-"
+        if style in "hH":
+            sizes = [_df_human(t, si=style == "H") if t else "0" for t in tot]
+        elif style == "m":
+            sizes = [str(-(-t // 1024)) for t in tot]
+        else:
+            sizes = [str(t) for t in tot]
+        table.append(["total"] + (["-"] if "type" in opts else []) + sizes + [pct, "-"])
+
+    out = list(errors)
+    if table:
+        # coreutils minimum widths: source 14, type 4, numbers 5, Use% 4
+        ncols = len(head)
+        mins = [14] + ([4] if "type" in opts else []) + [5, 5, 5, 5 if inodes else 4, 0]
+        widths = [max(mins[c], len(head[c]), *(len(r[c]) for r in table)) for c in range(ncols)]
+        left = {0, 1} if "type" in opts else {0}
+
+        def fmt(r):
+            cells = [r[c].ljust(widths[c]) if c in left else r[c].rjust(widths[c]) for c in range(ncols - 1)]
+            return " ".join(cells) + " " + r[-1]
+
+        hdr = [head[c].ljust(widths[c]) if c in left or c == ncols - 1 else head[c].rjust(widths[c])
+               for c in range(ncols - 1)]
+        lines = [" ".join(hdr) + " " + head[-1]] + [fmt(r) for r in table]
+        out = lines if not errors else errors + lines
+    return "\n".join(out)
+
+
 def _fmt_free_h():
     """free -h for t3.small (2GB)."""
     return (
@@ -2336,6 +2559,7 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
             return f"wget: not a valid URL — '{_wget_invalid_url}'"
         # wget -O - pipes to stdout — fall through to the deterministic fallback
         if _wget_url and _wget_output != "-":
+            _log_net_request({"tool": "wget", "url": _wget_url, "output": _wget_output}, client_ip, client_port)
             _after_scheme = _wget_url.split("://", 1)[1] if "://" in _wget_url else _wget_url
             _host_port = _after_scheme.split("/")[0]
             _host = _host_port.split(":")[0]
@@ -2406,6 +2630,16 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
         _curl_lookup = ' '.join(_filtered)
 
     if stripped not in DYNAMIC_COMMANDS and _curl_lookup not in DYNAMIC_COMMANDS:
+        # ── Generic emulation for whole command families (anything the exact
+        #    tables above don't pin) ──
+        _base = _wget_parts[0] if _wget_parts else ""
+        if _base == "curl":
+            return net_tools.curl(
+                stripped, vfs=vfs, username=username, public_ip=_PERSONA_PUBLIC_IP,
+                on_request=lambda ev: _log_net_request(ev, client_ip, client_port),
+            )
+        if _base == "df" and text_tools.split_pipeline(stripped) == [stripped]:
+            return _fmt_df_generic(stripped, vfs)
         return None
 
     # ── Static recon responses (simple lookup) ──
@@ -3110,6 +3344,30 @@ _UNKNOWN_CMD_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "log
 
 _FALLBACK_CMD_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "fallback_commands.log")
 
+# URLs the attacker tried to fetch with curl/wget. A separate downloader
+# (outside the honeypot, never executing anything) will pick these up; the
+# honeypot itself makes no outbound connection.
+_NET_REQUEST_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "download_requests.log")
+
+# Must match the public IP the persona reports everywhere else.
+_PERSONA_PUBLIC_IP = "18.157.152.143"
+
+
+def _log_net_request(event: dict, client_ip: str, client_port: int) -> None:
+    """Append one JSONL record per outbound fetch the attacker attempted."""
+    record = {
+        "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "client_ip": client_ip,
+        "client_port": client_port,
+        **event,
+    }
+    try:
+        os.makedirs(os.path.dirname(_NET_REQUEST_LOG), exist_ok=True)
+        with open(_NET_REQUEST_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+    except OSError:
+        pass  # logging failure must never affect the honeypot response
+
 
 def _log_unknown_command(raw: str, base: str, client_ip: str, client_port: int, log_path: str = _UNKNOWN_CMD_LOG) -> None:
     """Append a JSONL record to unknown_commands.log (Phase 5a — minimal in-process log)."""
@@ -3508,6 +3766,8 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
     # Permission-denied files (exist but unreadable by non-root)
     if cmd == "cat" and len(args) == 1 and args[0] in _PERMISSION_DENIED_FILES:
         return vfs.snapshot(), f"cat: {args[0]}: Permission denied"
+    if cmd == "cat" and len(args) == 1 and text_tools.is_proc_mem(vfs._resolve_path(args[0])):
+        return vfs.snapshot(), f"cat: {args[0]}: {text_tools.EIO}"
 
     # ls /etc/sudoers.d — permission denied
     if cmd == "ls" and len(args) == 1 and args[0] in ("/etc/sudoers.d", "/etc/sudoers.d/"):
