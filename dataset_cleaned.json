@@ -220,30 +220,6 @@
     "output": "hello\n"
   },
   {
-    "input": "systemctl status nginx",
-    "output": "Unit nginx.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status mysql",
-    "output": "Unit mysql.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status postgresql",
-    "output": "Unit postgresql.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status redis",
-    "output": "Unit redis.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status docker",
-    "output": "Unit docker.service could not be found.\n"
-  },
-  {
-    "input": "service nginx status",
-    "output": "Unit nginx.service could not be found.\n"
-  },
-  {
     "input": "capsh --print | grep cap_sys_admin",
     "output": "Bounding set =cap_chown,cap_dac_override,cap_dac_read_search,cap_fowner,cap_fsetid,cap_kill,cap_setgid,cap_setuid,cap_setpcap,cap_linux_immutable,cap_net_bind_service,cap_net_broadcast,cap_net_admin,cap_net_raw,cap_ipc_lock,cap_ipc_owner,cap_sys_module,cap_sys_rawio,cap_sys_chroot,cap_sys_ptrace,cap_sys_pacct,cap_sys_admin,cap_sys_boot,cap_sys_nice,cap_sys_resource,cap_sys_time,cap_sys_tty_config,cap_mknod,cap_lease,cap_audit_write,cap_audit_control,cap_setfcap,cap_mac_override,cap_mac_admin,cap_syslog,cap_wake_alarm,cap_block_suspend,cap_audit_read,cap_perfmon,cap_bpf,cap_checkpoint_restore\n"
   },
@@ -754,98 +730,6 @@
   {
     "input": "gunzip -c test.txt archive.tar.gz",
     "output": "\ngzip: test.txt: unexpected end of file\n"
-  },
-  {
-    "input": "systemctl status httpd",
-    "output": "Unit httpd.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status auditd",
-    "output": "Unit auditd.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status firewalld",
-    "output": "Unit firewalld.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status iptables",
-    "output": "Unit iptables.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status fail2ban",
-    "output": "Unit fail2ban.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status kubelet",
-    "output": "Unit kubelet.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status containerd",
-    "output": "Unit containerd.service could not be found.\n"
-  },
-  {
-    "input": "systemctl status NetworkManager",
-    "output": "Unit NetworkManager.service could not be found.\n"
-  },
-  {
-    "input": "systemctl list-units --state=failed",
-    "output": "  UNIT LOAD ACTIVE SUB DESCRIPTION\n0 loaded units listed.\n"
-  },
-  {
-    "input": "systemctl list-unit-files",
-    "output": "UNIT FILE                                  STATE           VENDOR PRESET\nproc-sys-fs-binfmt_misc.automount          static          -\n-.mount                                    generated       -\ndev-hugepages.mount                        static          -\ndev-mqueue.mount                           static          -\nproc-sys-fs-binfmt_misc.mount              disabled        disabled\nsnap-core20-2318.mount                     enabled         enabled\nsnap-lxd-29351.mount                       enabled         enabled\nsnap-lxd-37982.mount                       enabled         enabled\nsnap-snapd-21759.mount                     enabled         enabled\nsys-fs-fuse-connections.mount              static          -\nsys-kernel-config.mount                    static          -\nsys-kernel-debug.mount                     static          -\nsys-kernel-tracing.mount                   static          -\napport-autoreport.path                     enabled         enabled\nsystemd-ask-password-console.path          static          -\nsystemd-ask-password-plymouth.path         static          -\nsystemd-ask-password-wall.path             static          -\nsession-1.scope                            transient       -\napache-htcacheclean.service                disabled        enabled\napache-htcacheclean@.service               disabled        enabled\napache2.service                            enabled         enabled\napache2@.service                           disabled        enabled\napparmor.service                           enabled         enabled\napport-autoreport.service                  static          -\napport-forward@.service                    static          -\napport.service                             generated       -\napt-daily-upgrade.service                  static          -\napt-daily.service                          static          -\napt-news.service                           static          -\nautovt@.service                            alias           -\nblk-availability.service                   enabled         enabled\nbolt.service                               static          -\ncloud-config.service                       enabled         enabled\ncloud-final.service                        enabled         enabled\ncloud-init-hotplugd.service                static          -\ncloud-init-local.service                   enabled         enabled\ncloud-init.service                         enabled         enabled\nconsole-getty.service                      disabled        disabled\nconsole-setup.service                      enabled         enabled\ncontainer-getty@.service                   static          -\ncron.service                               enabled         enabled\ncryptdisks-early.service                   masked          enabled\ncryptdisks.service                         masked          enabled\ndbus-org.freedesktop.hostname1.service     alias           -\ndbus-org.freedesktop.locale1.service       alias           -\ndbus-org.freedesktop.login1.service        alias           -\ndbus-org.freedesktop.ModemManager1.service alias           -\ndbus-org.freedesktop.resolve1.service      alias           -\ndbus-org.freedesktop.thermald.service      alias           -\ndbus-org.freedesktop.timedate1.service     alias           -\ndbus-org.freedesktop.timesync1.service     alias           -\ndbus.service                               static          -\ndebug-shell.service                        disabled        disabled\ndm-event.service                           static          -\ndmesg.service                              enabled         enabled\ndpkg-db-backup.service                     static          -\ne2scrub@.service                           static          -\ne2scrub_all.service                        static          -\ne2scrub_fail@.service                      static          -\ne2scrub_reap.service                       enabled         enabled\nemergency.service                          static          -\nesm-cache.service                          static          -\nfinalrd.service                            enabled         enabled\nfriendly-recovery.service                  static          -\nfstrim.service                             static          -\nfwupd-offline-update.service               static          -\nfwupd-refresh.service                      static          -\nfwupd.service                              static          -\ngetty-static.service                       static          -\ngetty@.service                             enabled         enabled\ngpu-manager.service                        enabled         enabled\ngrub-common.service                        enabled         enabled\ngrub-initrd-fallback.service               enabled         enabled\nhwclock.service                            masked          enabled\ninitrd-cleanup.service                     static          -\ninitrd-parse-etc.service                   static          -\ninitrd-switch-root.service                 static          -\ninitrd-udevadm-cleanup-db.service          static          -\nirqbalance.service                         enabled         enabled\niscsi.service                              alias           -\niscsid.service                             disabled        enabled\nkeyboard-setup.service                     enabled         enabled\nkmod-static-nodes.service                  static          -\nkmod.service                               alias           -\nlogrotate.service                          static          -\nlvm2-lvmpolld.service                      static          -\nlvm2-monitor.service                       enabled         enabled\nlvm2-pvscan@.service                       static          -\nlvm2.service                               masked          enabled\nlxd-agent.service                          enabled         enabled\nman-db.service                             static          -\nmdadm-grow-continue@.service               static          -\nmdadm-last-resort@.service                 static          -\nmdcheck_continue.service                   static          -\nmdcheck_start.service                      static          -\nmdmon@.service                             static          -\nmdmonitor-oneshot.service                  static          -\nmdmonitor.service                          static          -\nModemManager.service                       enabled         enabled\nmodprobe@.service                          static          -\nmotd-news.service                          static          -\nmultipath-tools-boot.service               masked          enabled\nmultipath-tools.service                    alias           -\nmultipathd.service                         enabled         enabled\nnetplan-ovs-cleanup.service                enabled-runtime enabled\nnetworkd-dispatcher.service                enabled         enabled\nnftables.service                           disabled        enabled\nopen-iscsi.service                         enabled         enabled\nopen-vm-tools.service                      enabled         enabled\npackagekit-offline-update.service          static          -\npackagekit.service                         static          -\nphpsessionclean.service                    static          -\nplymouth-halt.service                      static          -\nplymouth-kexec.service                     static          -\nplymouth-log.service                       alias           -\nplymouth-poweroff.service                  static          -\nplymouth-quit-wait.service                 static          -\nplymouth-quit.service                      static          -\nplymouth-read-write.service                static          -\nplymouth-reboot.service                    static          -\nplymouth-start.service                     static          -\nplymouth-switch-root-initramfs.service     static          -\nplymouth-switch-root.service               static          -\nplymouth.service                           alias           -\npolkit.service                             static          -\npollinate.service                          enabled         enabled\nprocps.service                             alias           -\nquotaon.service                            static          -\nrc-local.service                           static          -\nrc.service                                 masked          enabled\nrcS.service                                masked          enabled\nrescue.service                             static          -\nrsync.service                              disabled        enabled\nrsyslog.service                            enabled         enabled\nscreen-cleanup.service                     masked          enabled\nsecureboot-db.service                      enabled         enabled\nserial-getty@.service                      disabled        enabled\nsetvtrgb.service                           enabled         enabled\nsnap.lxd.activate.service                  enabled         enabled\nsnap.lxd.daemon.service                    static          -\nsnap.lxd.user-daemon.service               static          -\nsnapd.apparmor.service                     enabled         enabled\nsnapd.autoimport.service                   enabled         enabled\nsnapd.core-fixup.service                   enabled         enabled\nsnapd.failure.service                      static          -\nsnapd.recovery-chooser-trigger.service     enabled         enabled\nsnapd.seeded.service                       enabled         enabled\nsnapd.service                              enabled         enabled\nsnapd.snap-repair.service                  static          -\nsnapd.system-shutdown.service              enabled         enabled\nssh.service                                enabled         enabled\nssh@.service                               static          -\nsshd.service                               alias           -\nsudo.service                               masked          enabled\nsyslog.service                             alias           -\nsysstat-collect.service                    static          -\nsysstat-summary.service                    static          -\nsysstat.service                            disabled        enabled\nsystem-update-cleanup.service              static          -"
-  },
-  {
-    "input": "systemctl list-unit-files --type=service",
-    "output": "UNIT FILE                                  STATE           VENDOR PRESET\napache-htcacheclean.service                disabled        enabled\napache-htcacheclean@.service               disabled        enabled\napache2.service                            enabled         enabled\napache2@.service                           disabled        enabled\napparmor.service                           enabled         enabled\napport-autoreport.service                  static          -\napport-forward@.service                    static          -\napport.service                             generated       -\napt-daily-upgrade.service                  static          -\napt-daily.service                          static          -\napt-news.service                           static          -\nautovt@.service                            alias           -\nblk-availability.service                   enabled         enabled\nbolt.service                               static          -\ncloud-config.service                       enabled         enabled\ncloud-final.service                        enabled         enabled\ncloud-init-hotplugd.service                static          -\ncloud-init-local.service                   enabled         enabled\ncloud-init.service                         enabled         enabled\nconsole-getty.service                      disabled        disabled\nconsole-setup.service                      enabled         enabled\ncontainer-getty@.service                   static          -\ncron.service                               enabled         enabled\ncryptdisks-early.service                   masked          enabled\ncryptdisks.service                         masked          enabled\ndbus-org.freedesktop.hostname1.service     alias           -\ndbus-org.freedesktop.locale1.service       alias           -\ndbus-org.freedesktop.login1.service        alias           -\ndbus-org.freedesktop.ModemManager1.service alias           -\ndbus-org.freedesktop.resolve1.service      alias           -\ndbus-org.freedesktop.thermald.service      alias           -\ndbus-org.freedesktop.timedate1.service     alias           -\ndbus-org.freedesktop.timesync1.service     alias           -\ndbus.service                               static          -\ndebug-shell.service                        disabled        disabled\ndm-event.service                           static          -\ndmesg.service                              enabled         enabled\ndpkg-db-backup.service                     static          -\ne2scrub@.service                           static          -\ne2scrub_all.service                        static          -\ne2scrub_fail@.service                      static          -\ne2scrub_reap.service                       enabled         enabled\nemergency.service                          static          -\nesm-cache.service                          static          -\nfinalrd.service                            enabled         enabled\nfriendly-recovery.service                  static          -\nfstrim.service                             static          -\nfwupd-offline-update.service               static          -\nfwupd-refresh.service                      static          -\nfwupd.service                              static          -\ngetty-static.service                       static          -\ngetty@.service                             enabled         enabled\ngpu-manager.service                        enabled         enabled\ngrub-common.service                        enabled         enabled\ngrub-initrd-fallback.service               enabled         enabled\nhwclock.service                            masked          enabled\ninitrd-cleanup.service                     static          -\ninitrd-parse-etc.service                   static          -\ninitrd-switch-root.service                 static          -\ninitrd-udevadm-cleanup-db.service          static          -\nirqbalance.service                         enabled         enabled\niscsi.service                              alias           -\niscsid.service                             disabled        enabled\nkeyboard-setup.service                     enabled         enabled\nkmod-static-nodes.service                  static          -\nkmod.service                               alias           -\nlogrotate.service                          static          -\nlvm2-lvmpolld.service                      static          -\nlvm2-monitor.service                       enabled         enabled\nlvm2-pvscan@.service                       static          -\nlvm2.service                               masked          enabled\nlxd-agent.service                          enabled         enabled\nman-db.service                             static          -\nmdadm-grow-continue@.service               static          -\nmdadm-last-resort@.service                 static          -\nmdcheck_continue.service                   static          -\nmdcheck_start.service                      static          -\nmdmon@.service                             static          -\nmdmonitor-oneshot.service                  static          -\nmdmonitor.service                          static          -\nModemManager.service                       enabled         enabled\nmodprobe@.service                          static          -\nmotd-news.service                          static          -\nmultipath-tools-boot.service               masked          enabled\nmultipath-tools.service                    alias           -\nmultipathd.service                         enabled         enabled\nnetplan-ovs-cleanup.service                enabled-runtime enabled\nnetworkd-dispatcher.service                enabled         enabled\nnftables.service                           disabled        enabled\nopen-iscsi.service                         enabled         enabled\nopen-vm-tools.service                      enabled         enabled\npackagekit-offline-update.service          static          -\npackagekit.service                         static          -\nphpsessionclean.service                    static          -\nplymouth-halt.service                      static          -\nplymouth-kexec.service                     static          -\nplymouth-log.service                       alias           -\nplymouth-poweroff.service                  static          -\nplymouth-quit-wait.service                 static          -\nplymouth-quit.service                      static          -\nplymouth-read-write.service                static          -\nplymouth-reboot.service                    static          -\nplymouth-start.service                     static          -\nplymouth-switch-root-initramfs.service     static          -\nplymouth-switch-root.service               static          -\nplymouth.service                           alias           -\npolkit.service                             static          -\npollinate.service                          enabled         enabled\nprocps.service                             alias           -\nquotaon.service                            static          -\nrc-local.service                           static          -\nrc.service                                 masked          enabled\nrcS.service                                masked          enabled\nrescue.service                             static          -\nrsync.service                              disabled        enabled\nrsyslog.service                            enabled         enabled\nscreen-cleanup.service                     masked          enabled\nsecureboot-db.service                      enabled         enabled\nserial-getty@.service                      disabled        enabled\nsetvtrgb.service                           enabled         enabled\nsnap.lxd.activate.service                  enabled         enabled\nsnap.lxd.daemon.service                    static          -\nsnap.lxd.user-daemon.service               static          -\nsnapd.apparmor.service                     enabled         enabled\nsnapd.autoimport.service                   enabled         enabled\nsnapd.core-fixup.service                   enabled         enabled\nsnapd.failure.service                      static          -\nsnapd.recovery-chooser-trigger.service     enabled         enabled\nsnapd.seeded.service                       enabled         enabled\nsnapd.service                              enabled         enabled\nsnapd.snap-repair.service                  static          -\nsnapd.system-shutdown.service              enabled         enabled\nssh.service                                enabled         enabled\nssh@.service                               static          -\nsshd.service                               alias           -\nsudo.service                               masked          enabled\nsyslog.service                             alias           -\nsysstat-collect.service                    static          -\nsysstat-summary.service                    static          -\nsysstat.service                            disabled        enabled\nsystem-update-cleanup.service              static          -\nsystemd-ask-password-console.service       static          -\nsystemd-ask-password-plymouth.service      static          -\nsystemd-ask-password-wall.service          static          -\nsystemd-backlight@.service                 static          -\nsystemd-binfmt.service                     static          -\nsystemd-bless-boot.service                 static          -\nsystemd-boot-check-no-failures.service     disabled        disabled\nsystemd-boot-system-token.service          static          -\nsystemd-exit.service                       static          -\nsystemd-fsck-root.service                  enabled-runtime enabled\nsystemd-fsck@.service                      static          -\nsystemd-fsckd.service                      static          -\nsystemd-halt.service                       static          -\nsystemd-hibernate-resume@.service          static          -\nsystemd-hibernate.service                  static          -\nsystemd-hostnamed.service                  static          -\nsystemd-hybrid-sleep.service               static          -\nsystemd-initctl.service                    static          -"
-  },
-  {
-    "input": "systemctl list-unit-files --state=enabled",
-    "output": "UNIT FILE                              STATE   VENDOR PRESET\nsnap-core20-2318.mount                 enabled enabled\nsnap-lxd-29351.mount                   enabled enabled\nsnap-lxd-37982.mount                   enabled enabled\nsnap-snapd-21759.mount                 enabled enabled\napport-autoreport.path                 enabled enabled\napache2.service                        enabled enabled\napparmor.service                       enabled enabled\nblk-availability.service               enabled enabled\ncloud-config.service                   enabled enabled\ncloud-final.service                    enabled enabled\ncloud-init-local.service               enabled enabled\ncloud-init.service                     enabled enabled\nconsole-setup.service                  enabled enabled\ncron.service                           enabled enabled\ndmesg.service                          enabled enabled\ne2scrub_reap.service                   enabled enabled\nfinalrd.service                        enabled enabled\ngetty@.service                         enabled enabled\ngpu-manager.service                    enabled enabled\ngrub-common.service                    enabled enabled\ngrub-initrd-fallback.service           enabled enabled\nirqbalance.service                     enabled enabled\nkeyboard-setup.service                 enabled enabled\nlvm2-monitor.service                   enabled enabled\nlxd-agent.service                      enabled enabled\nModemManager.service                   enabled enabled\nmultipathd.service                     enabled enabled\nnetworkd-dispatcher.service            enabled enabled\nopen-iscsi.service                     enabled enabled\nopen-vm-tools.service                  enabled enabled\npollinate.service                      enabled enabled\nrsyslog.service                        enabled enabled\nsecureboot-db.service                  enabled enabled\nsetvtrgb.service                       enabled enabled\nsnap.lxd.activate.service              enabled enabled\nsnapd.apparmor.service                 enabled enabled\nsnapd.autoimport.service               enabled enabled\nsnapd.core-fixup.service               enabled enabled\nsnapd.recovery-chooser-trigger.service enabled enabled\nsnapd.seeded.service                   enabled enabled\nsnapd.service                          enabled enabled\nsnapd.system-shutdown.service          enabled enabled\nssh.service                            enabled enabled\nsystemd-networkd-wait-online.service   enabled disabled\nsystemd-networkd.service               enabled enabled\nsystemd-pstore.service                 enabled enabled\nsystemd-resolved.service               enabled enabled\nsystemd-timesyncd.service              enabled enabled\nthermald.service                       enabled enabled\nua-reboot-cmds.service                 enabled enabled\nubuntu-advantage.service               enabled enabled\nudisks2.service                        enabled enabled\nufw.service                            enabled enabled\nunattended-upgrades.service            enabled enabled\nvgauth.service                         enabled enabled\napport-forward.socket                  enabled enabled\ncloud-init-hotplugd.socket             enabled enabled\ndm-event.socket                        enabled enabled\niscsid.socket                          enabled enabled\nlvm2-lvmpolld.socket                   enabled enabled\nmultipathd.socket                      enabled enabled\nsnap.lxd.daemon.unix.socket            enabled enabled\nsnap.lxd.user-daemon.unix.socket       enabled enabled\nsnapd.socket                           enabled enabled\nsystemd-networkd.socket                enabled enabled\nuuidd.socket                           enabled enabled\nremote-fs.target                       enabled enabled\napport-autoreport.timer                enabled enabled\napt-daily-upgrade.timer                enabled enabled\napt-daily.timer                        enabled enabled\ndpkg-db-backup.timer                   enabled enabled\ne2scrub_all.timer                      enabled enabled\nfstrim.timer                           enabled enabled\nfwupd-refresh.timer                    enabled enabled\nlogrotate.timer                        enabled enabled\nman-db.timer                           enabled enabled\nmdcheck_continue.timer                 enabled enabled\nmdcheck_start.timer                    enabled enabled\nmdmonitor-oneshot.timer                enabled enabled\nmotd-news.timer                        enabled enabled\nphpsessionclean.timer                  enabled enabled\nsnapd.snap-repair.timer                enabled enabled\nua-timer.timer                         enabled enabled\nupdate-notifier-download.timer         enabled enabled\nupdate-notifier-motd.timer             enabled enabled\n\n85 unit files listed.\n"
-  },
-  {
-    "input": "systemctl list-unit-files --state=disabled",
-    "output": "UNIT FILE                              STATE    VENDOR PRESET\nproc-sys-fs-binfmt_misc.mount          disabled disabled\napache-htcacheclean.service            disabled enabled\napache-htcacheclean@.service           disabled enabled\napache2@.service                       disabled enabled\nconsole-getty.service                  disabled disabled\ndebug-shell.service                    disabled disabled\niscsid.service                         disabled enabled\nnftables.service                       disabled enabled\nrsync.service                          disabled enabled\nserial-getty@.service                  disabled enabled\nsysstat.service                        disabled enabled\nsystemd-boot-check-no-failures.service disabled disabled\nsystemd-network-generator.service      disabled enabled\nsystemd-sysext.service                 disabled enabled\nsystemd-time-wait-sync.service         disabled disabled\nupower.service                         disabled enabled\nssh.socket                             disabled enabled\nexit.target                            disabled disabled\nhalt.target                            disabled disabled\nkexec.target                           disabled disabled\npoweroff.target                        disabled disabled\nreboot.target                          disabled enabled\nremote-cryptsetup.target               disabled enabled\nremote-veritysetup.target              disabled enabled\nsysstat-collect.timer                  disabled enabled\nsysstat-summary.timer                  disabled enabled\nxfs_scrub_all.timer                    disabled enabled\n\n27 unit files listed.\n"
-  },
-  {
-    "input": "systemctl is-active ssh",
-    "output": "active\n"
-  },
-  {
-    "input": "service httpd status",
-    "output": "Unit httpd.service could not be found.\n"
-  },
-  {
-    "input": "service mysql status",
-    "output": "Unit mysql.service could not be found.\n"
-  },
-  {
-    "input": "service postgresql status",
-    "output": "Unit postgresql.service could not be found.\n"
-  },
-  {
-    "input": "service docker status",
-    "output": "Unit docker.service could not be found.\n"
-  },
-  {
-    "input": "service crond status",
-    "output": "Unit crond.service could not be found.\n"
-  },
-  {
-    "input": "service auditd status",
-    "output": "Unit auditd.service could not be found.\n"
-  },
-  {
-    "input": "service firewalld status",
-    "output": "Unit firewalld.service could not be found.\n"
-  },
-  {
-    "input": "service iptables status",
-    "output": "Unit iptables.service could not be found.\n"
-  },
-  {
-    "input": "service fail2ban status",
-    "output": "Unit fail2ban.service could not be found.\n"
   },
   {
     "input": "journalctl -k",
@@ -1572,14 +1456,6 @@
     "output": "8\n9\n17\n24\n30\n36\n94\n98\n102\n106\n111\n116\n117\n119\n124\n135\n165\n181\n206\n210\n244\n245\n246\n247\n248\n249\n250\n251\n252\n334\n335\n406\n446\n498\n716\n718\n731\n739\n751\n802\n1100\n1138\n1225\n1231\n1264\n1288\n"
   },
   {
-    "input": "systemctl -",
-    "output": "Unknown command verb -.\n"
-  },
-  {
-    "input": "service",
-    "output": "Usage: service < option > | --status-all | [ service_name [ command | --full-restart ] ]\n"
-  },
-  {
     "input": "journalctl -",
     "output": "Hint: You are currently not seeing messages from other users and the system.\n      Users in groups 'adm', 'systemd-journal' can see all messages.\n      Pass -q to turn off this notice.\nFailed to add match '-': Invalid argument\n"
   },
@@ -1668,38 +1544,6 @@
     "output": "Error: any valid prefix is expected rather than \"invalid\".\n"
   },
   {
-    "input": "systemctl --fakeflag",
-    "output": "systemctl: unrecognized option '--fakeflag'\n"
-  },
-  {
-    "input": "systemctl start ssh",
-    "output": "Failed to open /dev/tty: No such device or address\nFailed to open /dev/tty: No such device or address\nFailed to start ssh.service: Interactive authentication required.\nSee system logs and 'systemctl status ssh.service' for details.\n"
-  },
-  {
-    "input": "systemctl status fakeservice",
-    "output": "Unit fakeservice.service could not be found.\n"
-  },
-  {
-    "input": "systemctl enable fake",
-    "output": "Failed to open /dev/tty: No such device or address\nFailed to enable unit: Interactive authentication required.\n"
-  },
-  {
-    "input": "systemctl status nonexistentservice.service",
-    "output": "Unit nonexistentservice.service could not be found.\n"
-  },
-  {
-    "input": "service apache2 start",
-    "output": "Failed to open /dev/tty: No such device or address\nFailed to open /dev/tty: No such device or address\nFailed to start apache2.service: Interactive authentication required.\nSee system logs and 'systemctl status apache2.service' for details.\n"
-  },
-  {
-    "input": "service nonexistent status",
-    "output": "Unit nonexistent.service could not be found.\n"
-  },
-  {
-    "input": "service nginx restart fake",
-    "output": "Failed to open /dev/tty: No such device or address\nFailed to open /dev/tty: No such device or address\nFailed to restart nginx.service: Interactive authentication required.\nSee system logs and 'systemctl status nginx.service' for details.\n"
-  },
-  {
     "input": "journalctl --notreal",
     "output": "journalctl: unrecognized option '--notreal'\n"
   },
@@ -1758,18 +1602,6 @@
   {
     "input": "route print",
     "output": "Usage: route [-nNvee] [-FC] [<AF>]           List kernel routing tables\n       route [-v] [-FC] {add|del|flush} ...  Modify routing table for AF.\n\n       route {-h|--help} [<AF>]              Detailed usage syntax for specified AF.\n       route {-V|--version}                  Display version/author and exit.\n\n        -v, --verbose            be verbose\n        -n, --numeric            don't resolve names\n        -e, --extend             display other/more information\n        -F, --fib                display Forwarding Information Base (default)\n        -C, --cache              display routing cache instead of FIB\n\n  <AF>=Use -4, -6, '-A <af>' or '--<af>'; default: inet\n  List of possible address families (which support routing):\n    inet (DARPA Internet) inet6 (IPv6) ax25 (AMPR AX.25) \n    netrom (AMPR NET/ROM) ipx (Novell IPX) ddp (Appletalk DDP) \n    x25 (CCITT X.25) \n"
-  },
-  {
-    "input": "systemctl --fake",
-    "output": "systemctl: unrecognized option '--fake'\n"
-  },
-  {
-    "input": "systemctl status --bad",
-    "output": "systemctl: unrecognized option '--bad'\n"
-  },
-  {
-    "input": "service nginx --fakeflag",
-    "output": "nginx: unrecognized service\n"
   },
   {
     "input": "wget --fake",

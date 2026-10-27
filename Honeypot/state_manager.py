@@ -2032,13 +2032,12 @@ def _fmt_service_status_all():
     return (
         " [ + ]  cron\n"
         " [ - ]  dbus\n"
-        " [ + ]  fail2ban\n"
         " [ - ]  keyboard-setup.sh\n"
         " [ - ]  kmod\n"
         " [ - ]  procps\n"
-        " [ + ]  rsyslog\n"
+        " [ - ]  rsyslog\n"
         " [ + ]  ssh\n"
-        " [ - ]  udev\n"
+        " [ + ]  udev\n"
         " [ - ]  ufw"
     )
 
@@ -2081,6 +2080,220 @@ def _fmt_systemctl_cron():
         "     CGroup: /system.slice/cron.service\n"
         "             `-382 /usr/sbin/cron -f -P"
     )
+
+
+# ===== Generic systemctl / service =====
+# One table of the persona's units. PIDs and command lines must match ps
+# (`_fmt_ps_aux`) and netstat (systemd-resolved owns 127.0.0.53:53).
+# Anything not listed "could not be found", like a missing package.
+#   name: (description, unit file path, enable state, main pid, process, cmdline,
+#          tasks, memory, cpu, docs)
+_UNITS = {
+    "ssh.service": ("OpenBSD Secure Shell server", "/lib/systemd/system/ssh.service", "enabled",
+                    376, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+                    1, "3.2M", "248ms", "man:sshd(8)"),
+    "cron.service": ("Regular background program processing daemon", "/lib/systemd/system/cron.service",
+                     "enabled", 382, "cron", "/usr/sbin/cron -f -P", 1, "1.2M", "8ms", "man:cron(8)"),
+    "systemd-journald.service": ("Journal Service", "/lib/systemd/system/systemd-journald.service",
+                                 "static", 102, "systemd-journal", "/lib/systemd/systemd-journald",
+                                 1, "9.8M", "1.304s", "man:systemd-journald.service(8)"),
+    "systemd-udevd.service": ("Rule-based Manager for Device Events and Files",
+                              "/lib/systemd/system/systemd-udevd.service", "static", 131,
+                              "systemd-udevd", "/lib/systemd/systemd-udevd", 1, "3.9M", "612ms",
+                              "man:systemd-udevd.service(8)"),
+    "systemd-timesyncd.service": ("Network Time Synchronization", "/lib/systemd/system/systemd-timesyncd.service",
+                                  "enabled", 234, "systemd-timesyn", "/lib/systemd/systemd-timesyncd",
+                                  2, "1.4M", "97ms", "man:systemd-timesyncd.service(8)"),
+    "systemd-resolved.service": ("Network Name Resolution", "/lib/systemd/system/systemd-resolved.service",
+                                 "enabled", 401, "systemd-resolve", "/lib/systemd/systemd-resolved",
+                                 1, "4.6M", "211ms", "man:systemd-resolved.service(8)"),
+    "getty@tty1.service": ("Getty on tty1", "/lib/systemd/system/getty@.service", "enabled", 388,
+                           "agetty", "/sbin/agetty -o -p -- \\u --noclear tty1 linux",
+                           1, "212.0K", "3ms", "man:agetty(8)"),
+}
+_UNIT_ALIASES = {"sshd.service": "ssh.service"}
+
+# Verbs that change state need root; polkit asks for the admin's password
+# on the terminal and refuses it. (action id, message)  [verify]
+_POLKIT_UNIT_VERBS = {
+    "start": "start", "stop": "stop", "restart": "restart", "reload": "reload",
+    "try-restart": "restart", "reload-or-restart": "restart", "condrestart": "restart",
+    "force-reload": "reload", "kill": "send a UNIX signal to the processes of",
+}
+_POLKIT_FILE_VERBS = {"enable", "disable", "mask", "unmask", "reenable", "preset", "link", "revert"}
+_SYSTEMCTL_UNMODELLED = {
+    "show", "cat", "list-timers", "list-sockets", "list-dependencies", "list-jobs",
+    "get-default", "help", "edit", "reboot", "poweroff", "halt", "isolate", "set-default",
+}
+PASSWORD_SENTINEL = "\x00__PASSWORD__\x00"
+
+
+def _unit_name(arg: str) -> str:
+    name = arg if "." in arg else arg + ".service"
+    return _UNIT_ALIASES.get(name, name)
+
+
+def _polkit_refusal(action_id: str, message: str, failure: str) -> str:
+    """Password prompt on the terminal (see PASSWORD_SENTINEL), then refusal."""
+    return (
+        f"==== AUTHENTICATING FOR {action_id} ===\n"
+        f"{message}\n"
+        "Authenticating as: Ubuntu (ubuntu)\n"
+        "Password: " + PASSWORD_SENTINEL +
+        "polkit-agent-helper-1: pam_authenticate failed: Authentication failure\n"
+        "==== AUTHENTICATION FAILED ===\n"
+        f"{failure}"
+    )
+
+
+def _fmt_unit_status(name: str) -> str:
+    if name == "ssh.service":
+        return _fmt_systemctl_ssh()
+    if name == "cron.service":
+        return _fmt_systemctl_cron()
+    desc, path, enabled, pid, proc, cmd, tasks, mem, cpu, docs = _UNITS[name]
+    boot_str = FAKE_BOOT_TIME.astimezone(_TZ_EET).strftime("%a %Y-%m-%d %H:%M:%S EET")
+    preset = "" if enabled == "static" else "; vendor preset: enabled"
+    return (
+        f"* {name} - {desc}\n"
+        f"     Loaded: loaded ({path}; {enabled}{preset})\n"
+        f"     Active: active (running) since {boot_str}; {_fmt_uptime_since_short()} ago\n"
+        f"       Docs: {docs}\n"
+        f"   Main PID: {pid} ({proc})\n"
+        f"      Tasks: {tasks} (limit: 2337)\n"
+        f"     Memory: {mem}\n"
+        f"        CPU: {cpu}\n"
+        f"     CGroup: /system.slice/{name}\n"
+        f"             `-{pid} {cmd}"
+    )
+
+
+def _fmt_list_units(units: list) -> str:
+    if not units:
+        return "  UNIT LOAD ACTIVE SUB DESCRIPTION\n0 loaded units listed."  # [real]
+    w = max(len("UNIT"), *(len(u) for u in units))
+    lines = [f"  {'UNIT':<{w}} LOAD   ACTIVE SUB     DESCRIPTION"]
+    lines += [f"  {u:<{w}} loaded active running {_UNITS[u][0]}" for u in units]
+    lines += [
+        "",
+        "LOAD   = Reflects whether the unit definition was properly loaded.",
+        "ACTIVE = The high-level unit activation state, i.e. generalization of SUB.",
+        "SUB    = The low-level unit activation state, values depend on unit type.",
+        f"{len(units)} loaded units listed. Pass --all to see loaded but inactive units, too.",
+        "To show all installed unit files use 'systemctl list-unit-files'.",
+    ]
+    return "\n".join(lines)
+
+
+def _fmt_list_unit_files(units: list) -> str:
+    files = sorted({_UNITS[u][1].rsplit("/", 1)[-1]: _UNITS[u][2] for u in units}.items())
+    if not files:
+        return "UNIT FILE STATE VENDOR PRESET\n\n0 unit files listed."
+    w = max(len("UNIT FILE"), *(len(f) for f, _ in files))
+    lines = [f"{'UNIT FILE':<{w}} STATE   VENDOR PRESET"]
+    lines += [f"{f:<{w}} {s:<7} {'-' if s == 'static' else 'enabled'}" for f, s in files]
+    lines += ["", f"{len(files)} unit files listed."]
+    return "\n".join(lines)
+
+
+def _fmt_systemctl_generic(argv: list) -> str | None:
+    """systemctl with any verb / options the exact tables don't pin."""
+    opts, words = {}, []
+    for tok in argv[1:]:
+        if tok.startswith("--"):
+            name, _eq, value = tok[2:].partition("=")
+            if name not in ("type", "state", "all", "no-pager", "full", "no-legend", "quiet",
+                            "lines", "plain", "now", "user", "system", "version", "help"):
+                return f"systemctl: unrecognized option '{tok}'"  # [real]
+            opts[name] = value
+        elif tok.startswith("-") and len(tok) > 1:
+            for c in tok[1:]:
+                if c not in "atlqn":
+                    return f"systemctl: invalid option -- '{c}'"  # [verify]
+            opts.setdefault("all" if "a" in tok else "short", "")
+        else:
+            words.append(tok)
+    if "version" in opts or "help" in opts:
+        return None
+
+    verb = words[0] if words else "list-units"
+    units = [_unit_name(w) for w in words[1:]]
+    running = sorted(_UNITS)
+
+    if verb == "list-units":
+        state = opts.get("state", "")
+        utype = opts.get("type", "")
+        sel = [u for u in running if (not utype or u.endswith("." + utype))
+               and (not state or state in ("running", "active", "loaded"))]
+        return _fmt_list_units(sel)
+    if verb == "list-unit-files":
+        state = opts.get("state", "")
+        utype = opts.get("type", "")
+        sel = [u for u in running if (not utype or u.endswith("." + utype))
+               and (not state or state == _UNITS[u][2])]
+        return _fmt_list_unit_files(sel)
+    if verb == "status":
+        if not units:
+            return _fmt_systemctl_status()
+        out = [_fmt_unit_status(u) if u in _UNITS else f"Unit {u} could not be found." for u in units]  # [real]
+        return "\n\n".join(out)
+    if verb in ("is-active", "is-failed"):
+        if not units:
+            return "Too few arguments."
+        return "\n".join("active" if u in _UNITS else "inactive" for u in units)
+    if verb == "is-enabled":
+        if not units:
+            return "Too few arguments."
+        return "\n".join(
+            _UNITS[u][2] if u in _UNITS else
+            f"Failed to get unit file state for {u}: No such file or directory" for u in units)  # [verify]
+    if verb in _POLKIT_UNIT_VERBS:
+        if not units:
+            return "Too few arguments."
+        u = units[0]
+        return _polkit_refusal(
+            "org.freedesktop.systemd1.manage-units",
+            f"Authentication is required to {_POLKIT_UNIT_VERBS[verb]} '{u}'.",
+            f"Failed to {verb} {u}: Access denied\n"
+            f"See system logs and 'systemctl status {u}' for details.",
+        )
+    if verb in _POLKIT_FILE_VERBS:
+        if not units:
+            return "Too few arguments."
+        return _polkit_refusal(
+            "org.freedesktop.systemd1.manage-unit-files",
+            "Authentication is required to manage system service or unit files.",
+            f"Failed to {verb} unit: Access denied",
+        )
+    if verb == "daemon-reload":
+        return _polkit_refusal(
+            "org.freedesktop.systemd1.reload-daemon",
+            "Authentication is required to reload the systemd state.",
+            "Failed to reload daemon: Access denied",
+        )
+    if verb in _SYSTEMCTL_UNMODELLED:
+        return None
+    return f"Unknown command verb {verb}."  # [real]
+
+
+_SERVICE_USAGE = "Usage: service < option > | --status-all | [ service_name [ command | --full-restart ] ]"  # [real]
+
+
+def _fmt_service_generic(argv: list) -> str | None:
+    """SysV `service NAME ACTION`, forwarded to systemctl like the real script."""
+    if len(argv) == 1:
+        return _SERVICE_USAGE
+    name, action = argv[1], (argv[2] if len(argv) > 2 else "")
+    if name == "--status-all":
+        return _fmt_service_status_all()
+    unit = _unit_name(name)
+    if action == "status":
+        return _fmt_systemctl_generic(["systemctl", "status", unit])
+    if action in ("start", "stop", "restart", "reload", "force-reload", "try-restart"):
+        return _fmt_systemctl_generic(["systemctl", action, unit])
+    if unit not in _UNITS:
+        return f"{name}: unrecognized service"  # [real]
+    return None
 
 
 _JOURNALCTL_FALLBACK = (
@@ -2367,7 +2580,7 @@ DYNAMIC_COMMANDS = {
     "crontab -l",
     "systemctl status", "service --status-all",
     "systemctl status ssh", "systemctl status sshd", "service ssh status",
-    "systemctl status cron", "systemctl status crond",
+    "systemctl status cron",
     "journalctl", "journalctl -xe", "journalctl -n 20", "journalctl --no-pager -n 20",
     "journalctl -u ssh", "journalctl -u sshd", "journalctl --list-boots",
     # Recon (static + history)
@@ -2475,7 +2688,6 @@ _DYNAMIC_DISPATCH = {
     "systemctl status sshd":    lambda s, u, c, p: _fmt_systemctl_ssh(),
     "service ssh status":       lambda s, u, c, p: _fmt_systemctl_ssh(),
     "systemctl status cron":    lambda s, u, c, p: _fmt_systemctl_cron(),
-    "systemctl status crond":   lambda s, u, c, p: _fmt_systemctl_cron(),
     # Journalctl
     "journalctl":                   lambda s, u, c, p: _fmt_journalctl(u, c),
     "journalctl -xe":               lambda s, u, c, p: _fmt_journalctl(u, c),
@@ -2640,6 +2852,15 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
             )
         if _base == "df" and text_tools.split_pipeline(stripped) == [stripped]:
             return _fmt_df_generic(stripped, vfs)
+        if _base in ("systemctl", "service") and text_tools.split_pipeline(stripped) == [stripped]:
+            _sc = text_tools.strip_redirects(stripped)
+            if _sc is None:
+                return None
+            _resp = (_fmt_systemctl_generic if _base == "systemctl" else _fmt_service_generic)(_sc[0])
+            if _resp is not None and _sc[1] and PASSWORD_SENTINEL not in _resp and \
+                    _resp.startswith(("Unit ", "Unknown command", "systemctl: ", "Failed to", "Too few")):
+                return ""  # error text went to stderr, which 2>/dev/null hides
+            return _resp
         return None
 
     # ── Static recon responses (simple lookup) ──
@@ -3761,7 +3982,7 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
                 break
         if _su_target and _su_target not in {"root", "ubuntu"}:
             return vfs.snapshot(), f"su: user {_su_target} does not exist"
-        return vfs.snapshot(), "Password: \nsu: Authentication failure"
+        return vfs.snapshot(), "Password: " + PASSWORD_SENTINEL + "su: Authentication failure"
 
     # Permission-denied files (exist but unreadable by non-root)
     if cmd == "cat" and len(args) == 1 and args[0] in _PERMISSION_DENIED_FILES:
@@ -3811,7 +4032,7 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
     if cmd == "passwd":
         return vfs.snapshot(), (
             f"Changing password for {username}.\n"
-            "Current password: \n"
+            "Current password: " + PASSWORD_SENTINEL +
             "passwd: Authentication token manipulation error\n"
             "passwd: password unchanged"
         )

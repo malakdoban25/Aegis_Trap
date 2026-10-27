@@ -2,7 +2,7 @@ import socket, sys, threading, os, time, random, json
 import paramiko
 from datetime import datetime, timedelta
 from bedrock_analyzer import generate_report
-from state_manager import create_session_vfs, get_response
+from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 HOST_KEY = paramiko.RSAKey(filename=os.path.join(_HERE, "server.key"))
@@ -321,13 +321,16 @@ class SSHServerHandler(paramiko.ServerInterface):
 
         return paramiko.AUTH_SUCCESSFUL
 
-    def _record_turn(self, command: str, response: str) -> None:
+    def _record_turn(self, command: str, response: str, typed_password: str | None = None) -> None:
         """Append one command/response pair to the in-memory transcript."""
-        self._transcript.append({
+        turn = {
             "timestamp": datetime.now().isoformat(),
             "command": command,
             "response": response,
-        })
+        }
+        if typed_password is not None:
+            turn["typed_password"] = typed_password
+        self._transcript.append(turn)
 
     def _build_session_data(self, session_id: str, start_dt: datetime, end_dt: datetime) -> dict:
         """Assemble the structured session document written to disk and sent to Bedrock."""
@@ -480,6 +483,21 @@ class SSHServerHandler(paramiko.ServerInterface):
                     client_port=self.client_addr[1],
                     vfs=self.session_vfs,
                 )
+
+                # Password prompt (polkit, su, passwd): show the text up to the
+                # prompt, read a hidden line like a real tty, then continue.
+                # The typed secret is kept in the transcript as attacker data.
+                typed_password = None
+                if PASSWORD_SENTINEL in response:
+                    before, after = response.split(PASSWORD_SENTINEL, 1)
+                    *head, prompt_line = before.split("\n")
+                    if head:
+                        self.channel.send("\r\n".join(head) + "\r\n")
+                    typed_password = _readline_noecho(self.channel, prompt_line)
+                    self._record_turn(command, before + "\n" + after, typed_password)
+                    if after:
+                        self.channel.send(after.replace("\n", "\r\n") + "\r\n")
+                    continue
 
                 # Detect and strip the nc-hang sentinel before logging or sending
                 _HANG_SENTINEL = "\x00__HANG__\x00"
