@@ -18,6 +18,8 @@ import paramiko
 from paramiko import SFTPAttributes, SFTPHandle, SFTPServerInterface
 from paramiko.sftp import SFTP_FAILURE, SFTP_NO_SUCH_FILE, SFTP_OK, SFTP_OP_UNSUPPORTED, SFTP_PERMISSION_DENIED
 
+from vfs import str_to_mode
+
 UPLOAD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "uploads")
 MAX_UPLOAD = 10 * 1024 * 1024  # bytes kept per file; the rest is accepted and dropped
 
@@ -106,7 +108,8 @@ class HoneypotSFTP(SFTPServerInterface):
         d, name, _ = self.vfs._resolve_file(path)
         a = SFTPAttributes()
         a.filename = name
-        a.st_mode = st.S_IFREG | 0o644
+        a.st_mode = st.S_IFREG | (str_to_mode(self.vfs.mode_of(d, name, path, False))
+                                  if d is not None and name in d.files else 0o644)
         a.st_size = size if size is not None else len((d.contents.get(name, "") if d else "").encode("latin-1", "replace"))
         owner = d.file_owners.get(name, ("root", "root"))[0] if d else self.h.username
         a.st_uid = a.st_gid = self._uid(owner)
@@ -117,7 +120,8 @@ class HoneypotSFTP(SFTPServerInterface):
         parent, name, _ = self.vfs._resolve_file(path)
         a = SFTPAttributes()
         a.filename = name or "/"
-        a.st_mode = st.S_IFDIR | 0o755
+        a.st_mode = st.S_IFDIR | (str_to_mode(self.vfs.mode_of(parent, name, path, True))
+                                  if parent is not None else 0o755)
         a.st_size = 4096
         owner = parent.subdir_owners.get(name, ("root", "root"))[0] if parent else "root"
         a.st_uid = a.st_gid = self._uid(owner)
@@ -187,7 +191,7 @@ class HoneypotSFTP(SFTPServerInterface):
             return SFTP_PERMISSION_DENIED
         d, name, _ = self.vfs._resolve_file(path)
         d.files.discard(name)
-        for table in (d.contents, d.file_owners, d.file_mtimes):
+        for table in (d.contents, d.file_owners, d.file_mtimes, d.file_modes):
             table.pop(name, None)
         self.h.record_sftp("remove", path)
         return SFTP_OK
@@ -204,7 +208,7 @@ class HoneypotSFTP(SFTPServerInterface):
             return SFTP_NO_SUCH_FILE
         dst.files.add(dname)
         for s_table, d_table in ((src.contents, dst.contents), (src.file_owners, dst.file_owners),
-                                 (src.file_mtimes, dst.file_mtimes)):
+                                 (src.file_mtimes, dst.file_mtimes), (src.file_modes, dst.file_modes)):
             if sname in s_table:
                 d_table[dname] = s_table.pop(sname)
         src.files.discard(sname)
@@ -244,6 +248,9 @@ class HoneypotSFTP(SFTPServerInterface):
         if not self._writable(path):
             return SFTP_PERMISSION_DENIED
         if attr.st_mode is not None:
+            parent, name, is_dir = self.vfs.lookup(path)
+            if parent is not None:
+                self.vfs.set_mode(parent, name, is_dir, attr.st_mode & 0o7777)
             self.h.record_sftp("chmod", path, mode=oct(attr.st_mode & 0o7777))
         return SFTP_OK
 

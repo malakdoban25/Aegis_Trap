@@ -27,7 +27,7 @@ Reviewed with Malak 2026-10-27. Rule: the SSH connection mechanism (banner, algo
 | 3 | `exec` channels (`ssh host 'cmd'`) | Decided (Malak, 2026-10-27): not supported; removed. |
 | 4 | Auth policy | Decided (Malak, 2026-10-27): accept any password. |
 | 5 | KEX/cipher/MAC lists and ECDSA/Ed25519 host keys | Kept (Malak, 2026-10-27). |
-| 6 | SFTP uploads | Done 2026-10-27: `Honeypot/sftp_server.py`; files quarantined as `logs/uploads/<sha256>` (first 10 MB), never executed, visible in the VFS, recorded as `file_transfers`. Gap: the VFS keeps no file modes, so `chmod` is accepted but `ls -l` still shows `-rw-r--r--`. |
+| 6 | SFTP uploads | Done 2026-10-27: `Honeypot/sftp_server.py`; files quarantined as `logs/uploads/<sha256>` (first 10 MB), never executed, visible in the VFS, recorded as `file_transfers`. File modes done 2026-10-27: `chmod` (octal, symbolic, `-R/-v/-c/-f`, `--reference`) and SFTP chmod store the mode; `ls -l` and SFTP `stat` show it; `./file` or `/path/file` runs (empty output) only with the x bit, else "Permission denied". Tests: `tests/test_chmod.py`. |
 | 7 | Resource limits | Done 2026-10-27: 100 connections total, 10 per IP (extra closed before the banner), 1 h idle timeout, 16384-character lines. |
 | 8 | Logged-in user | Not a problem (Malak checked a real Ubuntu server): `id`/`whoami`/`w` show the login name, home stays `/home/ubuntu`. |
 | 9 | Public IP | Not a problem: the fixed IP is the honeypot's Elastic IP; the attacker's own IP appears in `w`, `who`, `last`, `ss`, `lsof`. |

@@ -14,6 +14,95 @@ class Directory:
     subdir_owners: Dict[str, tuple] = field(default_factory=dict)  # subdir name -> (owner, group)
     subdir_mtimes: Dict[str, str] = field(default_factory=dict)  # subdir name -> mtime string
     subdir_modes: Dict[str, str] = field(default_factory=dict)   # subdir name -> permission string
+    file_modes: Dict[str, str] = field(default_factory=dict)     # filename -> permission string
+
+
+# Files and dirs that are private (0600 / 0700) on a stock Ubuntu home.
+_RESTRICTED_FILES = {
+    ".bash_history", "authorized_keys", ".lesshst",
+    ".mysql_history", ".viminfo", "id_rsa", "id_ed25519",
+    ".python_history", ".pwd.lock",
+}
+_RESTRICTED_DIRS = {".ssh", ".gnupg"}
+BIN_DIRS = ("/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/",
+            "/usr/local/bin/", "/usr/local/sbin/")
+UMASK = 0o022
+
+
+def mode_to_str(mode: int, is_dir: bool) -> str:
+    """0o4755 -> '-rwsr-xr-x' (ls -l style, including s/S/t/T)."""
+    out = "d" if is_dir else "-"
+    for shift, special, ch in ((6, 0o4000, "s"), (3, 0o2000, "s"), (0, 0o1000, "t")):
+        bits = (mode >> shift) & 7
+        out += "r" if bits & 4 else "-"
+        out += "w" if bits & 2 else "-"
+        if mode & special:
+            out += ch if bits & 1 else ch.upper()
+        else:
+            out += "x" if bits & 1 else "-"
+    return out
+
+
+def str_to_mode(s: str) -> int:
+    """'-rwsr-xr-x' -> 0o4755 (inverse of mode_to_str)."""
+    mode = 0
+    for i, (shift, special) in enumerate(((6, 0o4000), (3, 0o2000), (0, 0o1000))):
+        r, w, x = s[1 + 3 * i: 4 + 3 * i]
+        mode |= (4 if r == "r" else 0) << shift
+        mode |= (2 if w == "w" else 0) << shift
+        if x in "xst":
+            mode |= 1 << shift
+        if x in "sStT":
+            mode |= special
+    return mode
+
+
+def apply_chmod_spec(spec: str, mode: int, is_dir: bool) -> int | None:
+    """Apply a chmod MODE argument (octal or symbolic) to `mode`.
+    Returns the new mode, or None if `spec` is not a valid mode."""
+    if spec and all(c in "01234567" for c in spec):
+        return int(spec, 8) if len(spec) <= 4 else None
+    orig = mode
+    for clause in spec.split(","):
+        i = 0
+        who = 0
+        while i < len(clause) and clause[i] in "ugoa":
+            who |= {"u": 0o4700, "g": 0o2070, "o": 0o1007, "a": 0o7777}[clause[i]]
+            i += 1
+        if i == len(clause):
+            return None                     # no operator ("u", "", "a,")
+        # No "who": acts like "a" but bits set in the umask are left alone.
+        mask = who if who else 0o7777 & ~UMASK
+        while i < len(clause):
+            op = clause[i]
+            if op not in "+-=":
+                return None
+            i += 1
+            perm = 0
+            if i < len(clause) and clause[i] in "ugo":
+                # copy another class's bits, e.g. g=u
+                shift = {"u": 6, "g": 3, "o": 0}[clause[i]]
+                bits = (mode >> shift) & 7
+                perm = bits << 6 | bits << 3 | bits
+                i += 1
+            else:
+                while i < len(clause) and clause[i] in "rwxXst":
+                    c = clause[i]
+                    perm |= {"r": 0o444, "w": 0o222, "x": 0o111, "s": 0o6000,
+                             "t": 0o1000, "X": 0}[c]
+                    if c == "X" and (is_dir or orig & 0o111):
+                        perm |= 0o111
+                    i += 1
+            perm &= mask
+            if op == "+":
+                mode |= perm
+            elif op == "-":
+                mode &= ~perm
+            else:
+                # "=" clears the class bits (special bits of a directory stay)
+                clear = (who or 0o7777) & ~(0o6000 if is_dir else 0)
+                mode = (mode & ~clear) | perm
+    return mode
 
 
 class VirtualFileSystem:
@@ -995,11 +1084,13 @@ class VirtualFileSystem:
             if not has_r:
                 return f"rm: cannot remove '{name}': Is a directory"
             del d.subdirs[file_name]
+            d.subdir_modes.pop(file_name, None)
             return None
         # Target is a file
         if file_name not in d.files:
             return f"rm: cannot remove '{name}': No such file or directory"
         d.files.remove(file_name)
+        d.file_modes.pop(file_name, None)
         d.contents.pop(file_name, None)
         d.file_owners.pop(file_name, None)
         d.file_mtimes.pop(file_name, None)
@@ -1120,6 +1211,162 @@ class VirtualFileSystem:
         dir_path = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
         return self._get_dir(dir_path), file_name, full
 
+    # ---------- permissions ----------
+
+    def mode_of(self, parent: Directory | None, name: str, abs_path: str, is_dir: bool) -> str:
+        """Permission string of an entry: the stored mode, else the stock default."""
+        if is_dir:
+            if parent is None:
+                return "drwxr-xr-x"         # "/"
+            default = "drwx------" if name in _RESTRICTED_DIRS else "drwxr-xr-x"
+            return parent.subdir_modes.get(name, default)
+        if name in parent.file_modes:
+            return parent.file_modes[name]
+        if name in _RESTRICTED_FILES:
+            return "-rw-------"
+        if abs_path.startswith(BIN_DIRS):
+            return "-rwxr-xr-x"
+        return "-rw-r--r--"
+
+    def owner_of(self, parent: Directory, name: str, abs_path: str, is_dir: bool) -> str:
+        table = parent.subdir_owners if is_dir else parent.file_owners
+        custom = table.get(name)
+        if custom:
+            return custom[0]
+        return "ubuntu" if abs_path.startswith("/home/") else "root"
+
+    def lookup(self, abs_path: str):
+        """(parent, name, is_dir) for an existing absolute path, else None.
+        "/" has parent None."""
+        if abs_path == "/":
+            return None, "", True
+        parent, name, _ = self._resolve_file(abs_path)
+        if parent is None:
+            return None
+        if name in parent.subdirs:
+            return parent, name, True
+        if name in parent.files:
+            return parent, name, False
+        return None
+
+    def set_mode(self, parent: Directory, name: str, is_dir: bool, mode: int) -> None:
+        if is_dir:
+            parent.subdir_modes[name] = mode_to_str(mode, True)
+        else:
+            parent.file_modes[name] = mode_to_str(mode, False)
+
+    def can_execute(self, abs_path: str, username: str) -> bool:
+        """True if `username` may execute the regular file at abs_path."""
+        found = self.lookup(abs_path)
+        if not found or found[2]:
+            return False
+        parent, name, _ = found
+        mode = str_to_mode(self.mode_of(parent, name, abs_path, False))
+        if username == "root":
+            return bool(mode & 0o111)
+        if self.owner_of(parent, name, abs_path, False) == username:
+            return bool(mode & 0o100)
+        return bool(mode & 0o001)
+
+    def do_chmod(self, tokens: list, username: str = "ubuntu") -> str:
+        """chmod [-Rcfv] MODE[,MODE]... FILE... / chmod --reference=RFILE FILE...
+        `tokens` are the raw arguments: `-x` and `-rwx` are modes, not options."""
+        _try = "Try 'chmod --help' for more information."
+        recursive = verbose = changes = silent = False
+        reference = None
+        operands = []
+        end_of_opts = False
+        for tok in tokens:
+            if end_of_opts or not tok.startswith("-") or tok == "-":
+                operands.append(tok)
+            elif tok == "--":
+                end_of_opts = True
+            elif tok.startswith("--"):
+                name, _, value = tok.partition("=")
+                if name == "--recursive":
+                    recursive = True
+                elif name == "--verbose":
+                    verbose = True
+                elif name == "--changes":
+                    changes = True
+                elif name in ("--silent", "--quiet"):
+                    silent = True
+                elif name == "--reference" and value:
+                    reference = value
+                else:
+                    return f"chmod: unrecognized option '{tok}'\n{_try}"
+            elif all(c in "Rcfv" for c in tok[1:]):
+                recursive |= "R" in tok
+                verbose |= "v" in tok
+                changes |= "c" in tok
+                silent |= "f" in tok
+            elif all(c in "RcfvrwxXst" for c in tok[1:]):
+                operands.append(tok)        # "-x" is the mode "remove x"
+            else:
+                bad = next(c for c in tok[1:] if c not in "RcfvrwxXst")
+                return f"chmod: invalid option -- '{bad}'\n{_try}"
+
+        if reference is not None:
+            ref = self.lookup(self._resolve_path(reference))
+            if ref is None:
+                return (f"chmod: failed to get attributes of '{reference}': "
+                        "No such file or directory")
+            spec = None
+            ref_mode = str_to_mode(self.mode_of(ref[0], ref[1], self._resolve_path(reference), ref[2]))
+            files = operands
+        else:
+            if not operands:
+                return f"chmod: missing operand\n{_try}"
+            spec, files = operands[0], operands[1:]
+            if not files:
+                return f"chmod: missing operand after ‘{spec}’\n{_try}"
+            if apply_chmod_spec(spec, 0o644, False) is None:
+                return f"chmod: invalid mode: ‘{spec}’\n{_try}"
+        if not files:
+            return f"chmod: missing operand\n{_try}"
+
+        out = []
+
+        def visit(display: str, abs_path: str):
+            if username != "root" and abs_path.startswith("/root/"):
+                # /root is drwx------: its contents can't even be looked up
+                if not silent:
+                    out.append(f"chmod: cannot access '{display}': Permission denied")
+                return
+            found = self.lookup(abs_path)
+            if found is None:
+                if not silent:
+                    out.append(f"chmod: cannot access '{display}': No such file or directory")
+                return
+            parent, name, is_dir = found
+            if parent is None:
+                old = new = 0o755           # "/" is root's and never changes
+            else:
+                old = str_to_mode(self.mode_of(parent, name, abs_path, is_dir))
+                new = ref_mode if spec is None else apply_chmod_spec(spec, old, is_dir)
+            owner = "root" if parent is None else self.owner_of(parent, name, abs_path, is_dir)
+            if username != "root" and owner != username:
+                if not silent:
+                    out.append(f"chmod: changing permissions of '{display}': Operation not permitted")
+            else:
+                if parent is not None:
+                    self.set_mode(parent, name, is_dir, new)
+                if verbose or (changes and new != old):
+                    o, n = mode_to_str(old, is_dir)[1:], mode_to_str(new, is_dir)[1:]
+                    if new != old:
+                        out.append(f"mode of '{display}' changed from {old:04o} ({o}) to {new:04o} ({n})")
+                    else:
+                        out.append(f"mode of '{display}' retained as {old:04o} ({o})")
+            if recursive and is_dir:
+                node = self._get_dir(abs_path)
+                base = display.rstrip("/") if display != "/" else ""
+                for child in sorted(list(node.subdirs) + list(node.files)):
+                    visit(f"{base}/{child}", abs_path.rstrip("/") + "/" + child)
+
+        for f in files:
+            visit(f, self._resolve_path(f))
+        return "\n".join(out)
+
     def do_cp(self, flags: list, args: list, username: str = "ubuntu") -> tuple[str, int]:
         """Copy a file (supports multiple sources into a destination directory)."""
         if len(args) < 2:
@@ -1156,6 +1403,11 @@ class VirtualFileSystem:
         if dst_dir is None:
             return (f"cp: cannot create regular file '{dst}': No such file or directory", 1)
 
+        if dst_name not in dst_dir.files:
+            # a new copy gets the source's mode minus the umask and setuid bits;
+            # an existing destination keeps its own mode
+            src_mode = str_to_mode(self.mode_of(src_dir, src_name, self._resolve_path(src), False))
+            self.set_mode(dst_dir, dst_name, False, src_mode & 0o777 & ~UMASK)
         dst_dir.files.add(dst_name)
         dst_dir.contents[dst_name] = src_dir.contents.get(src_name, "")
         dst_dir.file_owners[dst_name] = (username, username)
@@ -1194,7 +1446,10 @@ class VirtualFileSystem:
         if dst_dir is None:
             return (f"mv: cannot move '{src}' to '{dst}': No such file or directory", 1)
 
-        # Copy to destination (preserve source ownership through the move)
+        # Copy to destination (preserve source ownership and mode through the move)
+        _mode = self.mode_of(src_dir, src_name, self._resolve_path(src), False)
+        src_dir.file_modes.pop(src_name, None)
+        dst_dir.file_modes[dst_name] = _mode
         dst_dir.files.add(dst_name)
         dst_dir.contents[dst_name] = src_dir.contents.get(src_name, "")
         dst_dir.file_owners[dst_name] = src_dir.file_owners.get(src_name, (username, username))
@@ -1359,7 +1614,8 @@ class VirtualFileSystem:
                     date_str = parent_dir.file_mtimes.get(file_name, _seed)
                     content = parent_dir.contents.get(file_name, "")
                     size = len(content) if content else 0
-                    return (f"-rw-r--r-- 1 {owner} {group} {size} {date_str} {target}", 0)
+                    perms = self.mode_of(parent_dir, file_name, abs_path, False)
+                    return (f"{perms} 1 {owner} {group} {size} {date_str} {target}", 0)
                 return (target, 0)
             return (f"ls: cannot access '{target}': No such file or directory", 2)
 
@@ -1387,14 +1643,6 @@ class VirtualFileSystem:
         _seed_date_root = "Feb 10 04:12"
         _seed_date = _seed_date_user if is_user_path else _seed_date_root
 
-        _RESTRICTED_FILES = {
-            ".bash_history", "authorized_keys", ".lesshst",
-            ".mysql_history", ".viminfo", "id_rsa", "id_ed25519",
-            ".python_history", ".pwd.lock",
-        }
-        _RESTRICTED_DIRS = {".ssh", ".gnupg"}
-        _dir_last_component = abs_path.rstrip("/").rsplit("/", 1)[-1]
-
         # For "." entry: look up this directory's own metadata via its parent
         if abs_path == "/":
             _parent_dir = None
@@ -1408,13 +1656,9 @@ class VirtualFileSystem:
         total_blocks = 0
         for name, is_dir in entries:
             if is_dir:
-                if name == "." and _dir_last_component in _RESTRICTED_DIRS:
-                    perms = "drwx------"
-                    entry_owner, entry_group = owner, group
-                    date = _seed_date
-                elif name == ".":
+                if name == ".":
                     if _parent_dir and _listed_name:
-                        perms = _parent_dir.subdir_modes.get(_listed_name, "drwxr-xr-x")
+                        perms = self.mode_of(_parent_dir, _listed_name, abs_path, True)
                         _pdot = _parent_dir.subdir_owners.get(_listed_name)
                         entry_owner = _pdot[0] if _pdot else owner
                         entry_group = _pdot[1] if _pdot else group
@@ -1423,16 +1667,8 @@ class VirtualFileSystem:
                         perms = "drwxr-xr-x"
                         entry_owner, entry_group = owner, group
                         date = _seed_date
-                elif name in _RESTRICTED_DIRS:
-                    perms = "drwx------"
-                    custom_dir = d.subdir_owners.get(name)
-                    if custom_dir:
-                        entry_owner, entry_group = custom_dir
-                    else:
-                        entry_owner, entry_group = owner, group
-                    date = d.subdir_mtimes.get(name, _seed_date)
                 else:
-                    perms = d.subdir_modes.get(name, "drwxr-xr-x")
+                    perms = self.mode_of(d, name, abs_path + "/" + name, True)
                     custom_dir = d.subdir_owners.get(name)
                     if custom_dir:
                         entry_owner, entry_group = custom_dir
@@ -1442,7 +1678,7 @@ class VirtualFileSystem:
                 links = 2
                 size = 4096
             else:
-                perms = "-rw-------" if name in _RESTRICTED_FILES else "-rw-r--r--"
+                perms = self.mode_of(d, name, abs_path.rstrip("/") + "/" + name, False)
                 links = 1
                 content = d.contents.get(name, "")
                 size = len(content) if content else 0

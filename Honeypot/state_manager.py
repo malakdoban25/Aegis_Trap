@@ -6,7 +6,7 @@ import shlex
 import sys
 import random
 from datetime import datetime, timedelta, timezone
-from vfs import VirtualFileSystem
+from vfs import BIN_DIRS, VirtualFileSystem
 from shell_utils import extract_base_cmd
 import text_tools
 import net_tools
@@ -4541,26 +4541,10 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
     if cmd == "cd" and len(args) == 1 and args[0].rstrip("/") == "/root":
         return vfs.snapshot(), "-bash: cd: /root/: Permission denied"
 
-    # chmod — allowed on user-owned files/dirs, denied on root-owned ones
+    # chmod — changes the stored mode of entries the user owns (any entry for root).
+    # Raw tokens, because "-x" is a mode, not an option.
     if cmd == "chmod":
-        target = args[-1] if args else ""
-        if not target:
-            return vfs.snapshot(), "chmod: missing operand"
-        _cmod_parent, _cmod_name, _cmod_full = vfs._resolve_file(target)
-        if not _cmod_name or _cmod_parent is None:
-            return vfs.snapshot(), f"chmod: cannot access '{target}': No such file or directory"
-        if _cmod_name in _cmod_parent.files:
-            _custom = _cmod_parent.file_owners.get(_cmod_name)
-        elif _cmod_name in _cmod_parent.subdirs:
-            _custom = _cmod_parent.subdir_owners.get(_cmod_name)
-        else:
-            return vfs.snapshot(), f"chmod: cannot access '{target}': No such file or directory"
-        _eff_owner = _custom[0] if _custom else (
-            "ubuntu" if _cmod_full.startswith("/home/ubuntu") else "root"
-        )
-        if _eff_owner == username:
-            return vfs.snapshot(), ""
-        return vfs.snapshot(), f"chmod: changing permissions of '{target}': Operation not permitted"
+        return vfs.snapshot(), vfs.do_chmod(shlex.split(cmdline)[1:], username)
 
     # chown — operation not permitted
     if cmd == "chown":
@@ -4681,13 +4665,13 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
             results.append(vfs.cmd_find(path_arg, name_pat, type_filter, maxdepth))
         return vfs.snapshot(), "\n".join(results)
 
-    # ===== Absolute path execution =====
-    # Invoking a path as a command mirrors bash: only files in the standard
-    # executable directories "run" (fall through to normal routing). Root's
-    # home and sensitive files are denied, and any other existing file is a
-    # non-executable data file -> "Permission denied" (matches real bash).
-    if cmdline.startswith("/"):
-        exec_path = cmdline.split()[0]
+    # ===== Path execution (/usr/bin/id, ./bot.sh, tmp/x) =====
+    # Mirrors bash: a file runs only if the user has its x bit (stored mode,
+    # see chmod). Executable files in the standard bin directories fall through
+    # to normal routing; any other executable file "runs" with no output
+    # (nothing is ever executed). Root's home and sensitive files are denied.
+    if "/" in cmd and not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", cmd):  # not VAR=/x
+        exec_path = cmd
         _resolved_exec = vfs._resolve_path(exec_path)
         # root home + sensitive (root-readable-only) files: always denied
         if (_resolved_exec == "/root" or _resolved_exec.startswith("/root/")
@@ -4695,12 +4679,10 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
             return vfs.snapshot(), f"bash: {exec_path}: Permission denied"
         parent_dir, file_name, _ = vfs._resolve_file(exec_path)
         if parent_dir is not None and file_name in parent_dir.files:
-            # existing regular file: bin-dir binaries fall through to routing,
-            # anything else is a non-executable data file -> Permission denied
-            _BIN_DIRS = ("/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/",
-                         "/usr/local/bin/", "/usr/local/sbin/")
-            if not _resolved_exec.startswith(_BIN_DIRS):
+            if not vfs.can_execute(_resolved_exec, username):
                 return vfs.snapshot(), f"bash: {exec_path}: Permission denied"
+            if not _resolved_exec.startswith(BIN_DIRS):
+                return vfs.snapshot(), ""
         elif vfs._get_dir(_resolved_exec) is not None:
             return vfs.snapshot(), f"bash: {exec_path}: Is a directory"
         else:

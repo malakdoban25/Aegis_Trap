@@ -459,7 +459,7 @@
  "hostname -f": "ip-172-31-37-204.eu-central-1.compute.internal",
  "hostname -i": "127.0.1.1",
  "hostname -s": "ip-172-31-37-204",
- "http://localhost/containers/1/exec": "",
+ "http://localhost/containers/1/exec": "bash: http://localhost/containers/1/exec: No such file or directory",
  "id": "uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu),4(adm),20(dialout),24(cdrom),25(floppy),27(sudo),29(audio),30(dip),44(video),46(plugdev),117(netdev)",
  "id -Gn": "ubuntu adm dialout cdrom floppy sudo audio dip video plugdev netdev",
  "id -g": "1000",
