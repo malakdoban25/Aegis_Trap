@@ -46,7 +46,6 @@ Decided 2026-10-24: no database and no stored live logs; each command is pushed 
 
 - [x] Honeypot pushes `auth`, `session_start`, `command` and `session_end` events as JSON over HTTP to `AEGIS_EVENT_URL` (`Honeypot/events.py`). Fire-and-forget: bounded queue, background thread, reply ignored; a dead backend never blocks the attacker (measured). No credentials on the honeypot.
 - [ ] Backend receiver on the same instance (FastAPI): accepts events, feeds the insight worker and the dashboard (Server-Sent Events), runs the report on `session_end`.
-- [ ] Firewall so the honeypot container can reach only that one endpoint.
 - [ ] Event-schema version field and a short schema doc for the thesis.
 
 ## Phase 3 — Deterministic coverage from the dataset (weeks 2–6, runs alongside)
@@ -63,12 +62,12 @@ Method:
 5. Every handled family gets golden tests (`pytest`), and the coverage script becomes a regression metric reported in the thesis (e.g. "fallback rate fell from 93.5% to X%").
 6. The 986 inputs are reused in Phase 5 as a labeling pool for the insight model (inputs only; outputs are irrelevant there).
 
-## Phase 4 — Isolation and lab (weeks 3–4)
+## Phase 4 — Lab (weeks 3–4)
 
-- [ ] Docker image for the honeypot (Docker Desktop + WSL2 on Windows): non-root user, read-only filesystem except the log volume, no outbound network.
-- [ ] Separate containers for collector, insight worker, dashboard, report service on an internal network the honeypot can't reach (one-way flow only).
-- [ ] Lab attacker container that replays scripted attack sessions (from dataset inputs and known botnet playbooks) over SSH; ends with a short manual "human attacker" session.
-- [ ] Escape and pivot check: from inside the honeypot container, try to reach the collector, metadata endpoint `169.254.169.254`, and the internet. All must fail.
+The honeypot is a simulation: no attacker input is ever executed, so there is no shell escape to contain (CLAUDE.md hard rule 5). Packaging is for convenience only, not isolation.
+
+- [ ] Optional: Docker image or plain `python main.py` service, whichever is faster to deploy.
+- [ ] Lab attacker script that replays scripted attack sessions (from dataset inputs and known botnet playbooks) over SSH; ends with a short manual "human attacker" session.
 
 ## Phase 5 — Insight model (weeks 3–10, the schedule risk)
 
@@ -88,7 +87,7 @@ Method:
 
 ## Phase 7 — Threat report service (weeks 6–8)
 
-- [ ] Move `bedrock_analyzer.py` to the report service (outside the attacker-reachable environment). Credentials via an IAM role on that host only; delete `boto3` from the honeypot's requirements.
+- [x] Move `bedrock_analyzer.py` to the backend (`backend/report/`); `boto3` removed from the honeypot's requirements. Open: credentials via an IAM role on the instance.
 - [ ] Prompt-injection hardening: the transcript is wrapped as data, the system prompt says so, backtick fences can't be closed by attacker text, and output is checked against the report template.
 - [ ] Input = commands + validated insights; output = MITRE ATT&CK + Cyber Kill Chain report.
 - [ ] Free fallback: deterministic report built from insights and a fixed command→ATT&CK mapping table (always works, no API).
@@ -96,7 +95,7 @@ Method:
 
 ## Phase 8 — AWS deployment (weeks 9–11) (AWS layout is decided when this phase starts)
 
-- [ ] Region, instance sizes, VPC with separate subnets/security groups for honeypot vs. backend; no IAM role on the honeypot instance; IMDSv2 required or blocked.
+- [ ] Region, instance size, one instance for everything (decided 2026-10-24); security group opens the honeypot port only, dashboard never public.
 - [ ] Cost flags: always-on instances, public IPv4 (charged hourly), data transfer, CloudWatch log volume, Bedrock calls.
 - [ ] Lab-only first: honeypot port open to your own IP only.
 
