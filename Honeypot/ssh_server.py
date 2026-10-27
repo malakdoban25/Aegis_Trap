@@ -2,6 +2,7 @@ import socket, sys, threading, os, time, random, json, uuid
 import paramiko
 from datetime import datetime, timedelta
 import events
+import sftp_server
 from bedrock_analyzer import generate_report
 from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL, EXIT_SENTINEL
 
@@ -354,6 +355,10 @@ class SSHServerHandler(paramiko.ServerInterface):
         # Set once the client asks for a shell or an exec command.
         self.request_ready = threading.Event()
         self.exec_command = None
+        # SFTP subsystem: set when the client asks for it; done when it ends.
+        self.subsystem = None
+        self.subsystem_done = threading.Event()
+        self._file_transfers: list = []
         self._auth_history: list = []
         # In-memory transcript: list of {timestamp, command, response}.
         self._transcript: list = []
@@ -372,6 +377,26 @@ class SSHServerHandler(paramiko.ServerInterface):
         self.channel = channel
         self.request_ready.set()
         return True
+
+    def check_channel_subsystem_request(self, channel, name):
+        # Stock Ubuntu sshd offers only the sftp subsystem.
+        if name != "sftp":
+            return False
+        self.channel = channel
+        self.subsystem = name
+        self.subsystem_done.clear()
+        self._start_session("sftp")  # the SFTP handler works on the session VFS
+        channel.settimeout(IDLE_TIMEOUT)
+        ok = super().check_channel_subsystem_request(channel, name)
+        self.request_ready.set()
+        return ok
+
+    def record_sftp(self, action: str, path: str, **details) -> None:
+        """An SFTP upload/remove/rename/...: kept in the session and sent live."""
+        entry = {"timestamp": datetime.now().isoformat(), "action": action, "path": path, **details}
+        self._file_transfers.append(entry)
+        print(f"SFTP {action}: {_safe(path)}")
+        events.emit("file_transfer", session_id=self.session_id, **entry)
 
     def check_channel_exec_request(self, channel, command):
         # `ssh host 'uname -a'`: bots often run their whole script this way.
@@ -461,6 +486,7 @@ class SSHServerHandler(paramiko.ServerInterface):
                 "command_count": len(self._transcript),
             },
             "transcript": self._transcript,
+            "file_transfers": self._file_transfers,
         }
 
     def _start_session(self, mode: str) -> datetime:
@@ -757,6 +783,7 @@ def handleConnection(client, client_addr):
         opts.key_types = SSH_KEY_TYPES
         for key in HOST_KEYS:
             transport.add_server_key(key)
+        sftp_server.install(transport)
 
         server_handler = SSHServerHandler(client_addr)
         transport.start_server(server=server_handler)
@@ -770,10 +797,15 @@ def handleConnection(client, client_addr):
             server_handler.channel = channel
             server_handler.request_ready.clear()
             server_handler.exec_command = None
+            server_handler.subsystem = None
             # Wait for the client to say what it wants on the channel.
             if not server_handler.request_ready.wait(10):
                 break
-            if server_handler.exec_command is not None:
+            if server_handler.subsystem is not None:
+                # Paramiko runs SFTP in its own thread; wait for it to finish.
+                while transport.is_active() and not server_handler.subsystem_done.wait(1):
+                    pass
+            elif server_handler.exec_command is not None:
                 server_handler.handle_exec()
             else:
                 server_handler.handle_shell()

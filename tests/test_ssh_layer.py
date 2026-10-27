@@ -83,6 +83,38 @@ class SshServer(unittest.TestCase):
         self.assertEqual(ss._conn_total, 0)
         self.assertEqual(ss._conn_per_ip, {})
 
+    def test_sftp_upload_quarantined_and_visible_in_vfs(self):
+        import hashlib, tempfile
+        import sftp_server
+        from paramiko.sftp import SFTP_PERMISSION_DENIED
+        import state_manager as sm
+
+        class Handler:  # the parts of SSHServerHandler the SFTP side uses
+            username = "alice"
+            session_vfs = sm.create_session_vfs()
+            log = []
+            def record_sftp(self, action, path, **kw):
+                self.log.append((action, path, kw))
+
+        h = Handler()
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir, sftp_server.UPLOAD_DIR = sftp_server.UPLOAD_DIR, tmp
+            try:
+                s = sftp_server.HoneypotSFTP(h)
+                self.assertEqual(s.canonicalize("."), "/home/ubuntu")
+                self.assertEqual(s.open("/etc/evil", os.O_WRONLY | os.O_CREAT, None), SFTP_PERMISSION_DENIED)
+                f = s.open("/tmp/x.sh", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, None)
+                f.write(0, b"#!/bin/sh\n")
+                f.close()
+                digest = hashlib.sha256(b"#!/bin/sh\n").hexdigest()
+                self.assertTrue(os.path.exists(os.path.join(tmp, digest)))
+            finally:
+                sftp_server.UPLOAD_DIR = old_dir
+        self.assertEqual(h.log[0][:2], ("upload", "/tmp/x.sh"))
+        self.assertEqual(h.log[0][2]["sha256"], digest)
+        self.assertEqual(sm.get_response("cat /tmp/x.sh", "alice", vfs=h.session_vfs), "#!/bin/sh\n")
+        self.assertIn("x.sh", [a.filename for a in s.list_folder("/tmp")])
+
 
 class Events(unittest.TestCase):
     def test_disabled_without_url(self):
