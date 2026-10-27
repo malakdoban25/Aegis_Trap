@@ -1,4 +1,4 @@
-"""SSH layer: log escaping, no-tty behaviour, and the non-blocking event feed."""
+"""SSH layer: log escaping, line editor, limits, SFTP, and the non-blocking event feed."""
 
 import importlib
 import os
@@ -30,24 +30,13 @@ class SshServer(unittest.TestCase):
         self.assertNotIn("|", safe)
         self.assertNotIn("\x1b", safe)
 
-    def test_banner_and_algorithms_look_like_openssh_8_9(self):
-        self.assertTrue(self.ss.SSH_BANNER.startswith("SSH-2.0-OpenSSH_8.9p1 Ubuntu-"))
+    def test_algorithms_look_like_openssh_8_9(self):
         self.assertNotIn("mlkem768x25519-sha256", self.ss.SSH_KEX)  # OpenSSH 9.9+ only
         self.assertFalse(any(c.endswith("-cbc") for c in self.ss.SSH_CIPHERS))
 
-    def test_password_prompts_without_a_terminal(self):
-        import state_manager as sm
-        vfs = sm.create_session_vfs()
-        su = sm.get_response("su", username="ubuntu", vfs=vfs)
-        self.assertEqual(self.ss._no_tty_password_failure("su", su), "su: must be run from a terminal")
-        start = sm.get_response("systemctl start ssh", username="ubuntu", vfs=vfs)
-        self.assertEqual(
-            self.ss._no_tty_password_failure("systemctl start ssh", start),
-            "Failed to open /dev/tty: No such device or address\n"
-            "Failed to open /dev/tty: No such device or address\n"
-            "Failed to start ssh.service: Interactive authentication required.\n"
-            "See system logs and 'systemctl status ssh.service' for details.",
-        )
+    def test_no_exec_channels(self):
+        handler = self.ss.SSHServerHandler(("198.51.100.7", 40000))
+        self.assertFalse(handler.check_channel_exec_request(None, b"uname -a"))
 
 
     def _type(self, keys: bytes):

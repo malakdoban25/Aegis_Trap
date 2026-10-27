@@ -9,11 +9,6 @@ from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL, E
 _HERE = os.path.dirname(os.path.abspath(__file__))
 SSH_PORT = 2222
 
-# ── Look like the persona's sshd, not Paramiko ──
-# Banner of Ubuntu 22.04's current openssh-server (1:8.9p1-3ubuntu0.18 on
-# launchpad, 2026-10-14). Bump it when Ubuntu ships a newer package, or the
-# MOTD's "0 updates can be applied" becomes a lie.
-SSH_BANNER = "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18"
 # OpenSSH 8.9's default server lists, in its order, keeping only what Paramiko
 # implements. Paramiko's own defaults would add mlkem768x25519 (OpenSSH 9.9+),
 # CBC ciphers and MD5 MACs, which an 8.9 server never offers. Paramiko lacks
@@ -327,21 +322,6 @@ def _write_auth_log(timestamp: str, ip: str, username: str, password: str, resul
             print(f"[auth.log] write failed: {e}")
 
 
-def _no_tty_password_failure(command: str, response: str) -> str:
-    """What a password-prompting command prints when run via `ssh host 'cmd'`."""
-    base = command.split()[0] if command.split() else ""
-    if base == "su":
-        return "su: must be run from a terminal"  # [verify]
-    if "==== AUTHENTICATING FOR" in response:
-        # polkit can't open a tty agent ([real] capture made without a tty)
-        failure = [ln for ln in response.split("\n") if ln.startswith("Failed to ")]
-        tail = response.split("\n")[-1] if response.split("\n")[-1].startswith("See system logs") else ""
-        msg = failure[-1].replace("Access denied", "Interactive authentication required.") if failure else ""
-        return "\n".join(["Failed to open /dev/tty: No such device or address"] * 2 + [msg] + ([tail] if tail else []))
-    before, after = response.split(PASSWORD_SENTINEL, 1)
-    return before + "\n" + after
-
-
 class SSHServerHandler(paramiko.ServerInterface):
     def __init__(self, client_addr):
         self.event = threading.Event()
@@ -354,7 +334,6 @@ class SSHServerHandler(paramiko.ServerInterface):
         self.session_id = f"{ip_safe}_{datetime.now():%Y-%m-%d_%H-%M-%S}_{uuid.uuid4().hex[:8]}"
         # Set once the client asks for a shell or an exec command.
         self.request_ready = threading.Event()
-        self.exec_command = None
         # SFTP subsystem: set when the client asks for it; done when it ends.
         self.subsystem = None
         self.subsystem_done = threading.Event()
@@ -397,13 +376,6 @@ class SSHServerHandler(paramiko.ServerInterface):
         self._file_transfers.append(entry)
         print(f"SFTP {action}: {_safe(path)}")
         events.emit("file_transfer", session_id=self.session_id, **entry)
-
-    def check_channel_exec_request(self, channel, command):
-        # `ssh host 'uname -a'`: bots often run their whole script this way.
-        self.channel = channel
-        self.exec_command = command.decode("utf-8", errors="replace")
-        self.request_ready.set()
-        return True
 
     def check_channel_pty_request(self, channel, term, width, height, pixelwidth, pixelheight, modes):
         # We accept PTY requests, but Paramiko does not give us a real PTY driver.
@@ -528,33 +500,6 @@ class SSHServerHandler(paramiko.ServerInterface):
         ).start()
         events.emit("session_end", session_id=self.session_id, session=session_data)
         self.event.set()
-
-    def handle_exec(self):
-        """`ssh host 'cmd'`: run once through the same deterministic shell, no MOTD/prompt."""
-        self._start_session("exec")
-        command = self.exec_command.strip()
-        print("EXEC:", _safe(command))
-        response = get_response(command, username=self.username, client_ip=self.client_addr[0],
-                                client_port=self.client_addr[1], vfs=self.session_vfs)
-        # No terminal here: tools that would prompt for a password fail the way
-        # they do without a tty, and hangs end at once.
-        if PASSWORD_SENTINEL in response:
-            response = _no_tty_password_failure(command, response)
-        for sentinel in (EXIT_SENTINEL, "\x00__HANG__\x00"):
-            response = response.replace(sentinel, "")
-        self._record_turn(command, response)
-        try:
-            if response:
-                self.channel.sendall((response + "\n").encode("utf-8"))
-            status = 127 if response.endswith("command not found") else 0
-            self.channel.send_exit_status(status)
-        except Exception as e:
-            print("Channel error:", e)
-        finally:
-            try:
-                self.channel.close()
-            except Exception:
-                pass
 
     def handle_shell(self):
         self._start_session("shell")
@@ -766,7 +711,7 @@ class SSHServerHandler(paramiko.ServerInterface):
             pass
 
 
-# A client that opened exec channels may open more on the same connection;
+# A client that used SFTP may open more channels on the same connection;
 # give up after this long with no new channel.
 CHANNEL_IDLE_TIMEOUT = 300
 
@@ -775,7 +720,6 @@ def handleConnection(client, client_addr):
     transport = paramiko.Transport(client)
     server_handler = None
     try:
-        transport.local_version = SSH_BANNER
         opts = transport.get_security_options()
         opts.kex = SSH_KEX
         opts.ciphers = SSH_CIPHERS
@@ -796,7 +740,6 @@ def handleConnection(client, client_addr):
             first_wait = 0
             server_handler.channel = channel
             server_handler.request_ready.clear()
-            server_handler.exec_command = None
             server_handler.subsystem = None
             # Wait for the client to say what it wants on the channel.
             if not server_handler.request_ready.wait(10):
@@ -805,8 +748,6 @@ def handleConnection(client, client_addr):
                 # Paramiko runs SFTP in its own thread; wait for it to finish.
                 while transport.is_active() and not server_handler.subsystem_done.wait(1):
                     pass
-            elif server_handler.exec_command is not None:
-                server_handler.handle_exec()
             else:
                 server_handler.handle_shell()
                 break  # leaving the shell ends the connection, as with sshd

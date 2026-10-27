@@ -22,14 +22,14 @@ Reviewed with Malak 2026-10-27. Rule: the SSH connection mechanism (banner, algo
 
 | # | Item | Status |
 |---|------|--------|
-| 1 | Server banner | **Waiting on Malak.** The original code sent Paramiko's default `SSH-2.0-paramiko_5.1.0` (checked live 2026-10-27); it now sends `SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18`. Keep or revert. |
+| 1 | Server banner | Decided (Malak, 2026-10-27): back to the original (Paramiko's default). |
 | 2 | Attacker text escaped in `auth.log` and the console | Done |
-| 3 | `exec` channels (`ssh host 'cmd'`) | **Waiting on Malak.** Already implemented; keep or remove. |
-| 4 | Auth policy | **Waiting on Malak** (meaning of "go along with it"). |
-| 5 | KEX/cipher/MAC lists and ECDSA/Ed25519 host keys | **Waiting on Malak.** Already implemented; keep or revert. |
+| 3 | `exec` channels (`ssh host 'cmd'`) | Decided (Malak, 2026-10-27): not supported; removed. |
+| 4 | Auth policy | Decided (Malak, 2026-10-27): accept any password. |
+| 5 | KEX/cipher/MAC lists and ECDSA/Ed25519 host keys | Kept (Malak, 2026-10-27). |
 | 6 | SFTP uploads | Done 2026-10-27: `Honeypot/sftp_server.py`; files quarantined as `logs/uploads/<sha256>` (first 10 MB), never executed, visible in the VFS, recorded as `file_transfers`. Gap: the VFS keeps no file modes, so `chmod` is accepted but `ls -l` still shows `-rw-r--r--`. |
 | 7 | Resource limits | Done 2026-10-27: 100 connections total, 10 per IP (extra closed before the banner), 1 h idle timeout, 16384-character lines. |
-| 8 | Logged-in user | `id`, `whoami`, `w` show the login name (correct). **Waiting on Malak:** `$HOME`, `pwd`, `ls /home` and `/etc/passwd` still say `ubuntu` for any login name. |
+| 8 | Logged-in user | Not a problem (Malak checked a real Ubuntu server): `id`/`whoami`/`w` show the login name, home stays `/home/ubuntu`. |
 | 9 | Public IP | Not a problem: the fixed IP is the honeypot's Elastic IP; the attacker's own IP appears in `w`, `who`, `last`, `ss`, `lsof`. |
 | 10 | Unique session IDs | Done |
 | 11 | Ctrl+C, Ctrl+D, Tab | Done 2026-10-27. Also fixed: an empty Enter used to end the session. |
