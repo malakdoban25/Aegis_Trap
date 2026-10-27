@@ -48,6 +48,18 @@ REPORTS_DIR = os.path.join(LOGS_DIR, "reports")
 
 AUTH_LOG_LOCK = threading.Lock()
 
+# ── Resource limits (one script must not exhaust the host) ──
+# Extra connections are closed before the banner, which is what a real sshd
+# does when MaxStartups is exceeded.
+MAX_CONNECTIONS = 100        # concurrent connections, all sources
+MAX_PER_IP = 10              # concurrent connections from one address
+IDLE_TIMEOUT = 3600          # seconds without input before a shell is dropped
+MAX_LINE = 16384             # characters kept per command line
+
+_conn_lock = threading.Lock()
+_conn_total = 0
+_conn_per_ip: dict = {}
+
 
 def _safe(text) -> str:
     """Attacker-controlled text for a log line or the operator's console:
@@ -113,11 +125,16 @@ def _readline_noecho(channel, prompt: str) -> str:
             buf += ch
 
 
-def _readline_echo(channel, prompt: str, history: list | None = None) -> str:
+# Returned by _readline_echo for Ctrl+D on an empty line (bash: "logout").
+CTRL_D_LOGOUT = "\x00__CTRL_D__\x00"
+
+
+def _readline_echo(channel, prompt: str, history: list | None = None) -> str | None:
     """
     Read a line from the SSH channel with echo, in-line cursor movement, and
     up/down history recall. Returns the entered line stripped of leading/trailing
-    whitespace, or "" on disconnect.
+    whitespace ("" for an empty line or Ctrl+C), CTRL_D_LOGOUT for Ctrl+D on an
+    empty line, or None on disconnect or idle timeout.
 
     The `history` list is read-only from this function's perspective — the caller
     is responsible for appending committed commands to it after the empty/exit
@@ -141,10 +158,10 @@ def _readline_echo(channel, prompt: str, history: list | None = None) -> str:
         try:
             data = channel.recv(1)
         except Exception:
-            return ""
+            return None
 
         if not data:
-            return ""
+            return None
 
         ch = data.decode("utf-8", errors="ignore")
 
@@ -152,6 +169,32 @@ def _readline_echo(channel, prompt: str, history: list | None = None) -> str:
         if ch in ("\r", "\n"):
             channel.send("\r\n")
             return buf.strip()
+
+        # Ctrl+C: abandon the line, like bash
+        if ch == "\x03":
+            channel.send("^C\r\n")
+            return ""
+
+        # Ctrl+D: logout on an empty line, otherwise delete the char under the cursor
+        if ch == "\x04":
+            if not buf:
+                return CTRL_D_LOGOUT
+            if cursor < len(buf):
+                buf = buf[:cursor] + buf[cursor + 1:]
+                tail = buf[cursor:]
+                channel.send("\x1b[K" + tail)
+                if tail:
+                    channel.send(f"\x1b[{len(tail)}D")
+            continue
+
+        # Tab: no completion, just the terminal bell
+        if ch == "\t":
+            channel.send("\x07")
+            continue
+
+        # Line length cap (MAX_LINE): further characters are dropped
+        if len(buf) >= MAX_LINE and ch.isprintable():
+            continue
 
         # Backspace
         if ch in ("\x08", "\x7f"):
@@ -169,9 +212,9 @@ def _readline_echo(channel, prompt: str, history: list | None = None) -> str:
             try:
                 second = channel.recv(1)
             except Exception:
-                return ""
+                return None
             if not second:
-                return ""
+                return None
             if second not in (b"[", b"O"):
                 # Bare ESC, Alt+key, or unknown — drop
                 continue
@@ -182,9 +225,9 @@ def _readline_echo(channel, prompt: str, history: list | None = None) -> str:
                 try:
                     nb = channel.recv(1)
                 except Exception:
-                    return ""
+                    return None
                 if not nb:
-                    return ""
+                    return None
                 c = nb.decode("utf-8", errors="ignore")
                 seq += c
                 if ("@" <= c <= "Z") or ("a" <= c <= "z") or c == "~":
@@ -489,6 +532,7 @@ class SSHServerHandler(paramiko.ServerInterface):
 
     def handle_shell(self):
         self._start_session("shell")
+        self.channel.settimeout(IDLE_TIMEOUT)  # recv raises after an hour idle
 
         # Seed the up/down readline recall buffer from the seeded .bash_history
         # in the VFS — matches real bash behavior where a fresh SSH session can
@@ -553,9 +597,13 @@ class SSHServerHandler(paramiko.ServerInterface):
                 prompt = f"{self.username}@ip-172-31-37-204:{_cwd_display}$ "
 
                 command = _readline_echo(self.channel, prompt, self._line_history)
-                if command == "":
-                    # disconnected or empty line
+                if command is None:
+                    break  # disconnected or idle timeout
+                if command == CTRL_D_LOGOUT:
+                    self.channel.send("logout\r\n")
                     break
+                if command == "":
+                    continue  # empty line or Ctrl+C: new prompt, like bash
 
                 print("CMD:", _safe(command))
 
@@ -739,6 +787,33 @@ def handleConnection(client, client_addr):
             server_handler.finish_session()
 
 
+def _conn_acquire(ip: str) -> bool:
+    """Reserve a connection slot for `ip`; False when a limit is reached."""
+    global _conn_total
+    with _conn_lock:
+        if _conn_total >= MAX_CONNECTIONS or _conn_per_ip.get(ip, 0) >= MAX_PER_IP:
+            return False
+        _conn_total += 1
+        _conn_per_ip[ip] = _conn_per_ip.get(ip, 0) + 1
+        return True
+
+
+def _conn_release(ip: str) -> None:
+    global _conn_total
+    with _conn_lock:
+        _conn_total -= 1
+        _conn_per_ip[ip] -= 1
+        if not _conn_per_ip[ip]:
+            del _conn_per_ip[ip]
+
+
+def _limited_connection(client, client_addr):
+    try:
+        handleConnection(client, client_addr)
+    finally:
+        _conn_release(client_addr[0])
+
+
 def start_ssh_server():
     # Ensure logs directory layout exists
     os.makedirs(LOGS_DIR, exist_ok=True)
@@ -754,9 +829,13 @@ def start_ssh_server():
 
         while True:
             client_socket, client_addr = server_socket.accept()
+            if not _conn_acquire(client_addr[0]):
+                print(f"Connection limit reached, dropped: {client_addr}")
+                client_socket.close()
+                continue
             print(f"New Connection: {client_addr}")
             threading.Thread(
-                target=handleConnection,
+                target=_limited_connection,
                 args=(client_socket, client_addr),
                 daemon=True,
             ).start()

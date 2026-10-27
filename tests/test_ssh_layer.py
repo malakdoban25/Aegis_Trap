@@ -50,6 +50,40 @@ class SshServer(unittest.TestCase):
         )
 
 
+    def _type(self, keys: bytes):
+        """Feed `keys` to the line editor; return (result, what the client saw)."""
+        class Chan:
+            def __init__(self, data):
+                self.data, self.out = bytearray(data), []
+            def recv(self, n):
+                chunk, self.data[:n] = bytes(self.data[:n]), b""
+                return chunk
+            def send(self, s):
+                self.out.append(s)
+        ch = Chan(keys)
+        return self.ss._readline_echo(ch, "$ ", []), "".join(ch.out)
+
+    def test_ctrl_keys_behave_like_bash(self):
+        self.assertEqual(self._type(b"\r"), ("", "$ \r\n"))              # empty Enter: new prompt
+        self.assertEqual(self._type(b"rm -rf\x03")[0], "")               # Ctrl+C drops the line
+        self.assertIn("^C\r\n", self._type(b"ls\x03")[1])
+        self.assertEqual(self._type(b"\x04")[0], self.ss.CTRL_D_LOGOUT)  # Ctrl+D on empty line
+        self.assertEqual(self._type(b"ab\x1b[D\x1b[D\x04\r")[0], "b")    # Ctrl+D deletes under cursor
+        self.assertEqual(self._type(b"l\ts\r"), ("ls", "$ l\x07s\r\n"))  # Tab rings the bell
+        self.assertIsNone(self._type(b"ls")[0])                         # disconnect mid-line
+
+    def test_connection_limits(self):
+        ss = self.ss
+        taken = [ss._conn_acquire("198.51.100.7") for _ in range(ss.MAX_PER_IP + 1)]
+        self.assertEqual(taken.count(True), ss.MAX_PER_IP)
+        self.assertTrue(ss._conn_acquire("198.51.100.8"))  # other sources unaffected
+        for _ in range(ss.MAX_PER_IP):
+            ss._conn_release("198.51.100.7")
+        ss._conn_release("198.51.100.8")
+        self.assertEqual(ss._conn_total, 0)
+        self.assertEqual(ss._conn_per_ip, {})
+
+
 class Events(unittest.TestCase):
     def test_disabled_without_url(self):
         events.EVENT_URL = ""

@@ -66,10 +66,11 @@ def _ensure_worker() -> None:
 def _run() -> None:
     while True:
         event = _queue.get()
-        body = json.dumps(event, default=str).encode("utf-8")
-        req = urllib.request.Request(EVENT_URL, data=body, method="POST",
-                                     headers={"Content-Type": "application/json"})
         try:
+            # Inside the try: a malformed URL must not kill the worker thread.
+            body = json.dumps(event, default=str).encode("utf-8")
+            req = urllib.request.Request(EVENT_URL, data=body, method="POST",
+                                         headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=POST_TIMEOUT) as resp:
                 resp.read(0)  # the reply is deliberately ignored
             _stats["sent"] += 1
