@@ -146,5 +146,45 @@ class Api(unittest.TestCase):
         self.assertNotIn("\n", json.dumps({"command": "a\n\ndata: fake"}))
 
 
+class Geolocation(unittest.TestCase):
+    def test_lab_addresses_are_private(self):
+        import geo
+        for ip in ("127.0.0.1", "10.0.0.5", "192.168.1.9", "::1"):
+            self.assertEqual(geo.lookup(ip), {"status": "private"})
+        self.assertIsNone(geo.lookup("not-an-ip"))
+
+    def test_stored_once_ip_is_known(self):
+        conn = db.connect(":memory:")
+        calls = []
+        fake = lambda ip: calls.append(ip) or {"status": "ok", "country_code": "EG"}
+        for e in session_events():
+            db.store_event(conn, e, fake)
+        self.assertEqual(calls, ["10.0.0.5"])          # looked up once, not per event
+        self.assertEqual(db.list_sessions(conn)[0]["geo"]["country_code"], "EG")
+
+    def test_no_database_retries_later(self):
+        conn = db.connect(":memory:")
+        events = session_events()
+        db.store_event(conn, events[0], lambda ip: None)
+        self.assertIsNone(db.get_session(conn, SID)["geo"])
+        db.store_event(conn, events[2], lambda ip: {"status": "ok"})
+        self.assertEqual(db.get_session(conn, SID)["geo"], {"status": "ok"})
+
+    @unittest.skipUnless(os.environ.get("AEGIS_GEOIP_DIR"), "set AEGIS_GEOIP_DIR to test the real DB-IP files")
+    def test_real_database(self):
+        import geo
+        found = geo.lookup("8.8.8.8")
+        self.assertEqual((found["status"], found["country_code"], found["asn"]), ("ok", "US", 15169))
+
+    def test_old_database_gets_geo_column(self):
+        path = os.path.join(_TMP, "old.db")
+        import sqlite3
+        old = sqlite3.connect(path)
+        old.execute("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, src_ip TEXT, start_time TEXT)")
+        old.commit(); old.close()
+        conn = db.connect(path)
+        self.assertIn("geo", {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")})
+
+
 if __name__ == "__main__":
     unittest.main()

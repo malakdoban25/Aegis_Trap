@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     command_count  INTEGER,
     session_json   TEXT,     -- full session document from session_end
     report_status  TEXT,     -- NULL pending / ok / failed
-    report         TEXT
+    report         TEXT,
+    geo            TEXT      -- geo.lookup() result as JSON; NULL: no GeoIP database yet
 );
 CREATE TABLE IF NOT EXISTS auth_attempts (
     session_id  TEXT NOT NULL,
@@ -69,6 +70,9 @@ def connect(path: str = None) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")  # readers don't block the writer
     conn.execute("PRAGMA busy_timeout=5000")
     conn.executescript(SCHEMA)
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
+    if "geo" not in columns:  # database created before geolocation existed
+        conn.execute("ALTER TABLE sessions ADD COLUMN geo TEXT")
     return conn
 
 
@@ -106,8 +110,17 @@ def _add_transfer(conn, sid, t: dict) -> None:
                   json.dumps(details, default=str)))
 
 
-def store_event(conn, event: dict) -> None:
-    """Apply one honeypot event. Safe to replay: duplicates are ignored."""
+def _fill_geo(conn, sid: str, geolocate) -> None:
+    row = conn.execute("SELECT src_ip, geo FROM sessions WHERE session_id = ?", (sid,)).fetchone()
+    if row["src_ip"] and row["geo"] is None:
+        found = geolocate(row["src_ip"])
+        if found is not None:
+            conn.execute("UPDATE sessions SET geo = ? WHERE session_id = ?", (json.dumps(found), sid))
+
+
+def store_event(conn, event: dict, geolocate=None) -> None:
+    """Apply one honeypot event. Safe to replay: duplicates are ignored.
+    geolocate(ip) -> dict|None fills in the location once the IP is known."""
     etype, sid = event["type"], event["session_id"]
     with _lock, conn:
         _ensure_session(conn, sid)
@@ -133,6 +146,8 @@ def store_event(conn, event: dict) -> None:
         elif etype == "report":
             conn.execute("UPDATE sessions SET report_status = ?, report = ? WHERE session_id = ?",
                          (event.get("status"), event.get("report"), sid))
+        if geolocate and etype in ("auth", "session_start", "session_end"):
+            _fill_geo(conn, sid, geolocate)
 
 
 def _store_session_end(conn, sid: str, s: dict) -> None:
@@ -157,7 +172,13 @@ def _store_session_end(conn, sid: str, s: dict) -> None:
 # ---- reads for the dashboard ------------------------------------------------
 
 LIST_COLUMNS = ("session_id, src_ip, src_port, username, password, mode, start_time, end_time, "
-                "duration_s, command_count, report_status")
+                "duration_s, command_count, report_status, geo")
+
+
+def _decode(row) -> dict:
+    out = dict(row)
+    out["geo"] = json.loads(out["geo"]) if out.get("geo") else None
+    return out
 
 
 def list_sessions(conn, ip: str = None, limit: int = 100, offset: int = 0) -> list:
@@ -170,7 +191,7 @@ def list_sessions(conn, ip: str = None, limit: int = 100, offset: int = 0) -> li
     sql += " ORDER BY start_time DESC LIMIT ? OFFSET ?"
     args += [limit, offset]
     with _lock:  # one shared connection: reads wait for the writer too
-        return [dict(r) for r in conn.execute(sql, args)]
+        return [_decode(r) for r in conn.execute(sql, args)]
 
 
 def get_session(conn, sid: str):
@@ -183,7 +204,7 @@ def _get_session(conn, sid: str):
                        (sid,)).fetchone()
     if row is None:
         return None
-    out = dict(row)
+    out = _decode(row)
     q = lambda sql: [dict(r) for r in conn.execute(sql, (sid,))]
     out["auth_attempts"] = q("SELECT timestamp, username, password, result FROM auth_attempts "
                              "WHERE session_id = ? ORDER BY timestamp")

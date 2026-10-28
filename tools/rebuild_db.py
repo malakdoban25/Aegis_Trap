@@ -18,6 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 
 import db  # noqa: E402
+import geo  # noqa: E402
 
 
 def main() -> None:
@@ -33,7 +34,7 @@ def main() -> None:
             print(f"skipped {os.path.basename(path)}: {e}")
             skipped += 1
             continue
-        db.store_event(conn, {"type": "session_end", "session_id": sid, "session": session})
+        db.store_event(conn, {"type": "session_end", "session_id": sid, "session": session}, geo.lookup)
         done += 1
     print(f"{done} sessions stored in {db.DB_PATH}, {skipped} skipped")
 

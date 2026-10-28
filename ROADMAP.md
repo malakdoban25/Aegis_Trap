@@ -45,7 +45,7 @@ Each command is pushed live; the whole session is sent at the end. Dashboard dat
 - [x] Honeypot pushes `auth`, `session_start`, `command` and `session_end` events as JSON over HTTP to `AEGIS_EVENT_URL` (`Honeypot/events.py`). Fire-and-forget: bounded queue, background thread, reply ignored; a dead backend never blocks the attacker (measured). No credentials on the honeypot.
 - [x] `report` event when Bedrock finishes (`status` ok/failed + report text), sent after `session_end`; `logs/reports/` keeps a backup copy. The password needs no change: the backend takes it from the `auth` events.
 - [x] Backend receiver (`backend/app.py`, FastAPI on 127.0.0.1:8000): validates events, stores them in SQLite (`backend/db.py`), pushes them live over Server-Sent Events (`/api/stream`), serves the library (`/api/sessions`, `/api/sessions/{id}`). `tools/rebuild_db.py` rebuilds the library from `logs/sessions/`. Tested end to end with a real SSH session (2026-10-28).
-- [ ] Geolocation in the backend (source open: DB-IP Lite proposed).
+- [x] Geolocation (2026-10-28): offline DB-IP Lite City + ASN files (CC BY 4.0, `tools/fetch_geoip.py`, ~65 MB download, monthly updates), looked up once per session in `backend/geo.py`, stored in `sessions.geo`. Lab addresses show "private address".
 - [ ] Feed the insight worker (Phase 5); `commands.insight` column is ready.
 - [ ] Event-schema version field and a short schema doc for the thesis.
 
@@ -73,7 +73,7 @@ The honeypot is a simulation: no attacker input is ever executed, so there is no
 ## Phase 5 — Insight model (weeks 3–10, the schedule risk)
 
 - [ ] Label schema **[Q4]**: attack stage, intent, effect, danger, IOCs; fixed enums and JSON schema.
-- [ ] **Stub first** (week 3): a rule-based insight worker emitting the same schema, so Phases 6–7 can proceed.
+- ~~Rule-based insight stub~~: not built (Malak, 2026-10-28). The dashboard shows "Insight: pending" until the model exists.
 - [ ] Labeled data: label the dataset inputs + lab sessions (semi-automatic draft, manual review); hold out a test set.
 - [ ] Base model and fine-tuning method that fits free Colab/Kaggle **[Q3]**.
 - [ ] Inference on CPU in the worker; per-command timeout; queue so a slow model never blocks; output validated against the schema, rejected if invalid.
@@ -87,7 +87,7 @@ Stack (2026-10-28): plain HTML/CSS/JS in `backend/static/`, served by the backen
 - [x] Live session list and per-command timeline (insight shown as "pending" until Phase 5), project palette. Browser-tested with live SSH sessions 2026-10-28.
 - [x] Attacker text only via `textContent`; ANSI/control codes removed, bidi/zero-width characters shown as `[U+XXXX]`; long responses folded; report Markdown built from DOM nodes (no HTML). Strict CSP, Host check (DNS rebinding), `/events` requires `application/json` (no cross-site forgery).
 - [x] Session library: list, filter by IP, open any past session; link per session (`#<session_id>`).
-- [ ] Geolocation field (shows "not available yet").
+- [x] Location and network (ASN) per session, country code in the library, DB-IP credit link in the footer.
 - [ ] No login (decided 2026-10-28): bound to a loopback address on the instance, never reachable from the internet.
 
 ## Phase 7 — Threat report service (weeks 6–8)

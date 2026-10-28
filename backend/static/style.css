@@ -99,4 +99,6 @@ table.attempts td.mono { font-family: var(--mono); }
 .report code { font-family: var(--mono); background: #F0F4F3; padding: 0 4px; border-radius: 4px; }
 .report table { border-collapse: collapse; margin: .6em 0; font-size: 13px; }
 .report td, .report th { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.credits { max-width: 1500px; margin: 0 auto; padding: 0 18px 18px; font-size: 12px; }
+.credits a { color: var(--primary); }
 .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }

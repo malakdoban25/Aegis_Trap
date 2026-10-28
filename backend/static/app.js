@@ -49,6 +49,20 @@ async function getJSON(url) {
 
 function isOpen(s) { return s.start_time && !s.end_time; }
 
+// Location from the offline DB-IP database (see backend/geo.py).
+function place(geo) {
+  if (!geo) return "not available (no GeoIP database installed)";
+  if (geo.status === "private") return "private address (no location)";
+  if (geo.status !== "ok") return "unknown";
+  const where = [geo.city, geo.region, geo.country].filter(Boolean).join(", ") || "unknown";
+  return geo.country_code ? `${where} (${geo.country_code})` : where;
+}
+
+function network(geo) {
+  if (!geo || geo.status !== "ok" || !geo.asn) return "—";
+  return `AS${geo.asn} ${geo.as_org ?? ""}`.trim();
+}
+
 // ---- session library (left) ------------------------------------------------
 
 function listItem(s) {
@@ -60,8 +74,9 @@ function listItem(s) {
   if (isOpen(s)) row1.append(el("span", "badge live", "LIVE"));
   else if (s.report_status) row1.append(el("span", `badge ${s.report_status === "ok" ? "ok" : "failed"}`,
                                            s.report_status === "ok" ? "report" : "no report"));
+  const country = s.geo?.status === "ok" && s.geo.country_code ? ` · ${s.geo.country_code}` : "";
   const row2 = el("div", "row2",
-    `${when(s.start_time)} · ${s.username ?? "?"} · ${s.command_count ?? "…"} cmds`);
+    `${when(s.start_time)}${country} · ${s.username ?? "?"} · ${s.command_count ?? "…"} cmds`);
   li.append(row1, row2);
   li.addEventListener("click", () => select(s.session_id));
   return li;
@@ -101,7 +116,8 @@ function facts(s) {
     dl.append(d);
   };
   add("Attacker IP", `${s.src_ip ?? "unknown"}:${s.src_port ?? "?"}`, true);
-  add("Location", "not available yet");
+  add("Location", place(s.geo));
+  add("Network", network(s.geo));
   add("Username", s.username ?? "—", true);
   add("Password", s.password ?? "—", true);
   add("Started", when(s.start_time));

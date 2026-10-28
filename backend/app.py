@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import db
+import geo
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 HOST = "127.0.0.1"   # never 0.0.0.0: the dashboard has no login
@@ -108,7 +109,7 @@ async def receive_event(request: Request):
         event = _validate(json.loads(body))
     except ValueError:
         raise HTTPException(400, "invalid JSON")
-    await run_in_threadpool(db.store_event, conn, event)
+    await run_in_threadpool(db.store_event, conn, event, geo.lookup)
     _publish(_live_view(event))
     return {"ok": True}
 
