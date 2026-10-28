@@ -101,7 +101,7 @@ class Storage(unittest.TestCase):
 class Api(unittest.TestCase):
     def setUp(self):
         backend_app.conn = db.connect(":memory:")
-        self.client = TestClient(backend_app.app)
+        self.client = TestClient(backend_app.app, base_url="http://127.0.0.1")
 
     def test_events_then_library(self):
         for e in session_events():
@@ -119,7 +119,24 @@ class Api(unittest.TestCase):
                ["not", "an", "object"]]
         for e in bad:
             self.assertEqual(self.client.post("/events", json=e).status_code, 400)
-        self.assertEqual(self.client.post("/events", content=b"{not json").status_code, 400)
+        json_header = {"Content-Type": "application/json"}
+        self.assertEqual(self.client.post("/events", content=b"{not json", headers=json_header).status_code, 400)
+
+    def test_web_pages_cannot_forge_events(self):
+        # A cross-site form or fetch can only send simple content types.
+        r = self.client.post("/events", content=json.dumps(session_events()[0]),
+                             headers={"Content-Type": "text/plain"})
+        self.assertEqual(r.status_code, 415)
+        # DNS rebinding: the Host header names the attacker's domain.
+        evil = TestClient(backend_app.app, base_url="http://evil.example")
+        self.assertEqual(evil.get("/api/sessions").status_code, 400)
+
+    def test_dashboard_served_with_csp(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("/static/app.js", r.text)
+        self.assertIn("script-src 'self'", r.headers["content-security-policy"])
+        self.assertEqual(self.client.get("/static/app.js").status_code, 200)
 
     def test_live_view_drops_full_session(self):
         view = backend_app._live_view(session_events()[5])

@@ -82,9 +82,12 @@ The honeypot is a simulation: no attacker input is ever executed, so there is no
 
 ## Phase 6 — Dashboard (weeks 5–9) **[Q2]**
 
-- [ ] Live session list and per-command timeline with insights, using the project palette (teal `#0F766E`, hero `#0A4F54`, accent `#F2A93B`, rounded panels, serif titles).
-- [ ] All attacker-derived text escaped (XSS, ANSI codes, very long lines); report markdown rendered with a sanitizer.
-- [ ] Session library: list, filter and open any past session from SQLite.
+Stack (2026-10-28): plain HTML/CSS/JS in `backend/static/`, served by the backend; no build step, no CDN.
+
+- [x] Live session list and per-command timeline (insight shown as "pending" until Phase 5), project palette. Browser-tested with live SSH sessions 2026-10-28.
+- [x] Attacker text only via `textContent`; ANSI/control codes removed, bidi/zero-width characters shown as `[U+XXXX]`; long responses folded; report Markdown built from DOM nodes (no HTML). Strict CSP, Host check (DNS rebinding), `/events` requires `application/json` (no cross-site forgery).
+- [x] Session library: list, filter by IP, open any past session; link per session (`#<session_id>`).
+- [ ] Geolocation field (shows "not available yet").
 - [ ] No login (decided 2026-10-28): bound to a loopback address on the instance, never reachable from the internet.
 
 ## Phase 7 — Threat report service (weeks 6–8)

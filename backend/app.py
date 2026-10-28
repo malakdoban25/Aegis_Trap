@@ -10,9 +10,11 @@ Endpoints
     GET  /api/sessions           session library (?ip=, ?limit=, ?offset=)
     GET  /api/sessions/{id}      one session: logins, commands, transfers, report
     GET  /api/stream             live events for the dashboard (text/event-stream)
+    GET  /                       dashboard (backend/static/)
 
 Everything in an event is attacker data. It is checked for shape here, stored
-as plain values, and sent to the browser as JSON; the dashboard must escape it.
+as plain values, and sent to the browser as JSON; the dashboard only ever puts
+it into the page as text (textContent), and the CSP below blocks inline scripts.
 """
 
 import asyncio
@@ -21,11 +23,14 @@ import os
 import re
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import db
 
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 HOST = "127.0.0.1"   # never 0.0.0.0: the dashboard has no login
 PORT = int(os.environ.get("AEGIS_BACKEND_PORT", "8000"))
 MAX_BODY = 16 * 1024 * 1024        # a session_end carries the whole session
@@ -34,9 +39,28 @@ SESSION_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 CLIENT_QUEUE = 1000                # events buffered per dashboard tab
 HEARTBEAT = 15.0                   # seconds; keeps idle SSE connections open
 
+SECURITY_HEADERS = {
+    # Only our own files run; attacker text that slipped into HTML still can't execute.
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
+                               "connect-src 'self'; img-src 'self'; base-uri 'none'; "
+                               "form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+# A web page the analyst visits can't reach this server through DNS rebinding:
+# requests must name the loopback host.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 conn = db.connect()
 _subscribers: set = set()
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.update(SECURITY_HEADERS)
+    return response
 
 
 def _validate(event) -> dict:
@@ -73,6 +97,10 @@ def _publish(event: dict) -> None:
 
 @app.post("/events")
 async def receive_event(request: Request):
+    # Browsers can't send application/json cross-site without a CORS preflight
+    # (which this server never allows), so other web pages can't forge events.
+    if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+        raise HTTPException(415, "application/json required")
     body = await request.body()
     if len(body) > MAX_BODY:
         raise HTTPException(413, "event too large")
@@ -118,6 +146,14 @@ async def stream(request: Request):
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/")
+def dashboard():
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 if __name__ == "__main__":

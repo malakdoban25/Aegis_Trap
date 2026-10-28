@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aegis-Trap Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="hero">
+    <h1>Aegis-Trap</h1>
+    <span class="subtitle">SSH honeypot analyst dashboard</span>
+    <span id="feed" class="feed off">Live feed: connecting</span>
+  </header>
+
+  <main class="layout">
+    <aside class="panel library">
+      <h2>Sessions</h2>
+      <input id="ip-filter" type="search" placeholder="Filter by attacker IP" autocomplete="off">
+      <ul id="session-list" class="session-list"></ul>
+      <button id="load-more" class="btn" hidden>Load older sessions</button>
+      <p id="library-empty" class="muted" hidden>No sessions yet.</p>
+    </aside>
+
+    <section id="detail" class="detail">
+      <div class="panel placeholder">
+        <h2>No session selected</h2>
+        <p class="muted">Pick a session from the list. New sessions appear there live.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
