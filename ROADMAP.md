@@ -40,10 +40,11 @@ Tests: `tests/test_ssh_layer.py`.
 
 ## Phase 2 — Live event stream (weeks 2–3)
 
-Decided 2026-10-24: no database and no stored live logs; each command is pushed live, the whole session is sent at the end.
+Each command is pushed live; the whole session is sent at the end. Dashboard data (Malak, 2026-10-28, initial): once at start (IP, username, password, geolocation, start time), live per command (command, response, insight), once at the end (end time, full session log, Bedrock report when ready), plus a library of past sessions. Storage: one SQLite file on the instance (decided 2026-10-28).
 
 - [x] Honeypot pushes `auth`, `session_start`, `command` and `session_end` events as JSON over HTTP to `AEGIS_EVENT_URL` (`Honeypot/events.py`). Fire-and-forget: bounded queue, background thread, reply ignored; a dead backend never blocks the attacker (measured). No credentials on the honeypot.
-- [ ] Backend receiver on the same instance (FastAPI): accepts events, feeds the insight worker and the dashboard (Server-Sent Events), runs the report on `session_end`.
+- [ ] Honeypot gaps for the dashboard: `session_start` lacks the password (only in `auth`); no `report` event when Bedrock finishes (report only lands in `logs/reports/`).
+- [ ] Backend receiver on the same instance (FastAPI): accepts events, adds geolocation, stores them in SQLite, feeds the insight worker and the dashboard (Server-Sent Events).
 - [ ] Event-schema version field and a short schema doc for the thesis.
 
 ## Phase 3 — Deterministic coverage from the dataset (weeks 2–6, runs alongside)
@@ -81,7 +82,8 @@ The honeypot is a simulation: no attacker input is ever executed, so there is no
 
 - [ ] Live session list and per-command timeline with insights, using the project palette (teal `#0F766E`, hero `#0A4F54`, accent `#F2A93B`, rounded panels, serif titles).
 - [ ] All attacker-derived text escaped (XSS, ANSI codes, very long lines); report markdown rendered with a sanitizer.
-- [ ] Authentication on the dashboard; never exposed on the honeypot's public interface.
+- [ ] Session library: list, filter and open any past session from SQLite.
+- [ ] No login (decided 2026-10-28): bound to a loopback address on the instance, never reachable from the internet.
 
 ## Phase 7 — Threat report service (weeks 6–8)
 
@@ -111,7 +113,7 @@ The honeypot is a simulation: no attacker input is ever executed, so there is no
 
 ## Open questions
 
-- **Q1 Transport and storage.** Proposed: honeypot JSONL → shipper → collector → SQLite (lab) / PostgreSQL (AWS) → live push to dashboard. ELK rejected: Elasticsearch needs several GB of RAM, which means a paid instance size.
+- **Q1 Transport and storage.** Decided 2026-10-28: HTTP events → backend → one SQLite file → live push to dashboard. ELK rejected: Elasticsearch needs several GB of RAM, which means a paid instance size.
 - **Q2 Dashboard stack.** Any skills or supervisor preference (React, plain HTML, Python)?
 - **Q3 Insight model approach.** Does the supervisor require fine-tuning, or is it your choice?
 - **Q4 Label schema.** Stage = Cyber Kill Chain stages or MITRE ATT&CK tactics? Danger = 5 levels matching the report (INFORMATIONAL…CRITICAL)?
