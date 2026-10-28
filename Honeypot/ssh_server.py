@@ -304,12 +304,16 @@ def _readline_echo(channel, prompt: str, history: list | None = None) -> str | N
 
 
 def _run_bedrock_report(session_data: dict) -> None:
-    """Run Bedrock analysis in a background thread; never raises."""
+    """Run Bedrock analysis in a background thread and send the result to the
+    dashboard (a failure is sent too, so it stops waiting); never raises."""
+    sid = session_data.get("session_id", "unknown")
+    report = None
     try:
-        generate_report(session_data, REPORTS_DIR)
+        report = generate_report(session_data, REPORTS_DIR)
     except Exception as e:
-        sid = session_data.get("session_id", "unknown")
         print(f"[Bedrock Analyzer] unhandled error for {sid}: {e}")
+    events.emit("report", session_id=sid, timestamp=datetime.now().isoformat(),
+                status="ok" if report else "failed", report=report)
 
 
 def _write_auth_log(timestamp: str, ip: str, username: str, password: str, result: str) -> None:
@@ -492,13 +496,14 @@ class SSHServerHandler(paramiko.ServerInterface):
             print(f"[Session] Wrote {session_json_path}")
         except OSError as e:
             print(f"[Session] Failed to write session JSON: {e}")
+        # Sent before the report starts, so the dashboard gets session_end first.
+        events.emit("session_end", session_id=self.session_id, session=session_data)
         # Kick off Bedrock analyst report in background — don't block disconnect
         threading.Thread(
             target=_run_bedrock_report,
             args=(session_data,),
             daemon=True,
         ).start()
-        events.emit("session_end", session_id=self.session_id, session=session_data)
         self.event.set()
 
     def handle_shell(self):

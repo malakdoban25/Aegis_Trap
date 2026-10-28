@@ -261,9 +261,10 @@ def _build_user_message(session_data: dict) -> str:
 
 def generate_report(session_data: dict, output_dir: str) -> Optional[str]:
     """
-    Generate an analyst report for a session via Bedrock and save it to disk.
+    Generate an analyst report for a session via Bedrock.
 
-    Returns the path to the report file on success, None on failure.
+    Returns the report text (sent to the dashboard), None on failure. A copy is
+    saved in output_dir as a backup; a failed save still returns the text.
     """
     if not _BOTO3_AVAILABLE:
         print("[Bedrock Analyzer] boto3 not installed — skipping report. Install with: pip install boto3")
@@ -311,8 +312,8 @@ def generate_report(session_data: dict, output_dir: str) -> Optional[str]:
         with open(report_path, "w", encoding="utf-8") as f:
             f.write(report_text)
     except OSError as e:
-        print(f"[Bedrock Analyzer] Failed to write report for {session_id}: {e}")
-        return None
+        print(f"[Bedrock Analyzer] Failed to write report backup for {session_id}: {e}")
+        return report_text
 
     print(f"[Bedrock Analyzer] Report written: {report_path}")
-    return report_path
+    return report_text
