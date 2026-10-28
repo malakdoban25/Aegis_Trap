@@ -43,7 +43,7 @@ Tests: `tests/test_ssh_layer.py`.
 Each command is pushed live; the whole session is sent at the end. Dashboard data (Malak, 2026-10-28, initial): once at start (IP, username, password, geolocation, start time), live per command (command, response, insight), once at the end (end time, full session log, Bedrock report when ready), plus a library of past sessions. Storage: one SQLite file on the instance (decided 2026-10-28).
 
 - [x] Honeypot pushes `auth`, `session_start`, `command` and `session_end` events as JSON over HTTP to `AEGIS_EVENT_URL` (`Honeypot/events.py`). Fire-and-forget: bounded queue, background thread, reply ignored; a dead backend never blocks the attacker (measured). No credentials on the honeypot.
-- [ ] Honeypot gaps for the dashboard: `session_start` lacks the password (only in `auth`); no `report` event when Bedrock finishes (report only lands in `logs/reports/`).
+- [ ] Honeypot gap: no `report` event when Bedrock finishes (report only lands in `logs/reports/`). The password needs no change: the backend takes it from the `auth` events.
 - [ ] Backend receiver on the same instance (FastAPI): accepts events, adds geolocation, stores them in SQLite, feeds the insight worker and the dashboard (Server-Sent Events).
 - [ ] Event-schema version field and a short schema doc for the thesis.
 
