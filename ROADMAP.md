@@ -44,7 +44,9 @@ Each command is pushed live; the whole session is sent at the end. Dashboard dat
 
 - [x] Honeypot pushes `auth`, `session_start`, `command` and `session_end` events as JSON over HTTP to `AEGIS_EVENT_URL` (`Honeypot/events.py`). Fire-and-forget: bounded queue, background thread, reply ignored; a dead backend never blocks the attacker (measured). No credentials on the honeypot.
 - [x] `report` event when Bedrock finishes (`status` ok/failed + report text), sent after `session_end`; `logs/reports/` keeps a backup copy. The password needs no change: the backend takes it from the `auth` events.
-- [ ] Backend receiver on the same instance (FastAPI): accepts events, adds geolocation, stores them in SQLite, feeds the insight worker and the dashboard (Server-Sent Events).
+- [x] Backend receiver (`backend/app.py`, FastAPI on 127.0.0.1:8000): validates events, stores them in SQLite (`backend/db.py`), pushes them live over Server-Sent Events (`/api/stream`), serves the library (`/api/sessions`, `/api/sessions/{id}`). `tools/rebuild_db.py` rebuilds the library from `logs/sessions/`. Tested end to end with a real SSH session (2026-10-28).
+- [ ] Geolocation in the backend (source open: DB-IP Lite proposed).
+- [ ] Feed the insight worker (Phase 5); `commands.insight` column is ready.
 - [ ] Event-schema version field and a short schema doc for the thesis.
 
 ## Phase 3 — Deterministic coverage from the dataset (weeks 2–6, runs alongside)
