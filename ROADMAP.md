@@ -56,7 +56,8 @@ What the dataset is: 986 `{instruction, input, output}` rows. The `instruction` 
 Measured today (script: `coverage.py`, to move into `tools/`): **922 of 986 inputs (93.5%) end in the deterministic fallback** (usually empty output). Only 33 outputs match the dataset exactly. Top missing families: `curl` (80), `find` (32), `tcpdump` (30), `systemctl` (28), `netstat` (26), `kill` (25), `df` (23), `awk` (22), `tar` (22), `du` (20), `ss`, `journalctl`, `ping`, `unzip`, `nslookup`, `scp`, `ip`, `zip`, `service`, `pkill`, `dig`, `xargs`.
 
 Method:
-1. Group inputs by base command; rank by frequency × attacker value (download, recon, persistence, privileg2. No re-capture (Malak, 2026-10-31): implement each family from the existing dataset outputs.mpare with the dataset output.
+1. Group inputs by base command; rank by frequency × attacker value (download, recon, persistence, privilege-escalation commands first).
+2. No re-capture (Malak, 2026-10-31): implement each family from the existing dataset outputs.
 3. Implement flag-aware handlers (parse arguments), not one string per exact command. Keep them consistent with VFS state (a file created with `touch` shows up in `find`; `kill` on a PID from `ps` behaves accordingly).
 4. Network commands (`curl`, `wget`, `ping`, `dig`, `nslookup`): the honeypot has no egress, so responses are simulated; URLs and domains are logged as IOCs **[Q7]**.
 5. Every handled family gets golden tests (`pytest`), and the coverage script becomes a regression metric reported in the thesis (e.g. "fallback rate fell from 93.5% to X%").
