@@ -614,8 +614,13 @@ def _ps_rows(ctx, cmd):
     return rows
 
 
+_COMM = {"/sbin/init": "systemd"}  # kernel name of PID 1 (matches _PROCS in state_manager)
+
+
 def _comm(cmd):
     c = cmd.split()[0] if cmd else ""
+    if c in _COMM:
+        return _COMM[c]
     if c.startswith("["):
         return cmd.strip("[]")
     if c.startswith("-"):

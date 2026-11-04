@@ -214,12 +214,18 @@ def _http_date() -> str:
     return datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
 
 
-def curl(cmdline: str, *, vfs, username: str, public_ip: str, on_request=None) -> str | None:
-    """Return curl's terminal output for cmdline, or None to leave it to the caller."""
+def curl(cmdline: str, *, vfs, username: str, public_ip: str, on_request=None,
+         pipe_out: bool = False, split: bool = False):
+    """Return curl's terminal output for cmdline, or None to leave it to the caller.
+
+    pipe_out: curl's stdout feeds the next pipeline stage (meter shown, body
+    not printed). split: return (stderr_text, stdout_text) instead of one
+    string, so a pipeline can pass the body on; early errors stay a string.
+    """
     stages = text_tools.split_pipeline(cmdline)
     if not stages:
         return None
-    piped = len(stages) > 1
+    piped = len(stages) > 1 or pipe_out
     try:
         argv = shlex.split(stages[0])
     except ValueError:
@@ -395,6 +401,11 @@ def curl(cmdline: str, *, vfs, username: str, public_ip: str, on_request=None) -
         stderr.append(_METER_HEAD + f"{pct:3d} {n:>5}  {pct:3d} {n:>5}    0     0  {n * 4:>5}      0 "
                       f"--:--:-- --:--:-- --:--:-- {n * 4:>5}")
 
+    if split:
+        # stdout: body (and -w text) when it goes to the terminal or the next stage
+        to_stdout = out_file is None and stdout_to is None
+        stdout = (body if to_stdout else "") + (wout or "" if stdout_to is None else "")
+        return "\n".join(stderr), stdout.rstrip("\n")
     parts = list(stderr)
     if body_to_terminal and body:
         parts.append(body.rstrip("\n"))

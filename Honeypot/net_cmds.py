@@ -520,6 +520,39 @@ def scp(argv, ctx, stdin):
     return R(err="\n".join(lines), status=255 if upload else 1)
 
 
+# ── curl as a pipeline stage ────────────────────────────────────────────
+# A single `curl …` line is answered by state_manager (tables, IMDS, then
+# net_tools.curl). Inside a pipeline curl is a normal stage: its body flows
+# into the next command and its progress meter goes to the terminal.
+
+_CURL_QUIET = {"-s", "-S", "-sS", "-Ss", "-L", "--silent", "--location", "-sL", "-Ls", "-SL", "-LS",
+               "-sSL", "-sLS"}
+
+
+@handler("curl")
+def curl_stage(argv, ctx, stdin):
+    line = " ".join(shlex.quote(a) for a in argv)
+    static = ctx.extra.get("static")
+    if static is not None:
+        # fixed captures (e.g. `curl -s ipinfo.io`) give the same body as the plain command
+        text = static(line)
+        if text is None:
+            text = static(" ".join([argv[0]] + [a for a in argv[1:] if a not in _CURL_QUIET]))
+        if text is not None:
+            return R(out=text)
+    r = net_tools.curl(line, vfs=ctx.vfs, username=ctx.username, public_ip=PUBLIC_IP,
+                       on_request=ctx.log_net, pipe_out=ctx.extra.get("pipe_out", False), split=True)
+    if r is None:
+        return None
+    if isinstance(r, str):
+        hang = r.endswith(HANG_SENTINEL)
+        m = re.search(r"curl: \((\d+)\)", r)
+        return R(err=r.replace(HANG_SENTINEL, ""), tail=HANG_SENTINEL if hang else "",
+                 status=int(m.group(1)) if m else (0 if hang else 2))
+    err, out = r
+    return R(out=out, err=err)
+
+
 # ── wget (forms the main wget block does not cover) ─────────────────────
 
 _WGET_TAIL = "Usage: wget [OPTION]... [URL]...\n\nTry `wget --help' for more options."  # [real]

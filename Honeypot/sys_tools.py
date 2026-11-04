@@ -288,7 +288,12 @@ def run_pipeline(stages: list, ctx, stdin=None):
     """Run `a | b | c`. Returns (terminal_text, status) or None."""
     errors, data, status = [], stdin, 0
     for idx, stage in enumerate(stages):
-        res, red = _stage_result(stage, ctx, data)
+        # tools like curl print differently when their stdout is a pipe
+        ctx.extra["pipe_out"] = idx < len(stages) - 1
+        try:
+            res, red = _stage_result(stage, ctx, data)
+        finally:
+            ctx.extra["pipe_out"] = False
         if res is None:
             return None
         if res.tail == HANG_SENTINEL and idx == 0 and len(stages) > 1 and data is None:
@@ -297,7 +302,9 @@ def run_pipeline(stages: list, ctx, stdin=None):
         last = idx == len(stages) - 1
         if last:
             text = render(ctx, res, red)
-            return "\n".join(x for x in errors + [text] if x), res.status
+            tail = res.tail if res.tail and text.endswith(res.tail) else ""
+            text = text[:len(text) - len(tail)]
+            return "\n".join(x for x in errors + [text] if x) + tail, res.status
         if red["err"] == "out":
             data = "\n".join(x for x in (res.err, res.out) if x)
         else:

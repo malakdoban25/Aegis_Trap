@@ -17,6 +17,7 @@ import sys_info  # noqa: F401
 import user_tools  # noqa: F401
 import net_cmds  # noqa: F401
 import archive_tools  # noqa: F401
+import time_tools  # noqa: F401
 
 
 PERSONA_DATA = {
@@ -1411,12 +1412,12 @@ def _fmt_date(variant, username):
     now_utc = datetime.now(timezone.utc)
     now_eet = now_utc.astimezone(_TZ_EET)
     if variant == "date":
-        # Real Linux format: "Wed Feb 26 14:23:45 EET 2026"
-        return now_eet.strftime("%a %b %d %H:%M:%S EET %Y")
+        # Real Linux format: "Wed Feb 26 14:23:45 EET 2026" (day space-padded: "Nov  4")
+        return time_tools.strftime(time_tools.DATE_DEFAULT, now_eet)
     if variant == "date -R":
         return now_eet.strftime("%a, %d %b %Y %H:%M:%S +0200")
     if variant == "date -u":
-        return now_utc.strftime("%a %b %d %H:%M:%S UTC %Y")
+        return time_tools.strftime(time_tools.DATE_DEFAULT, now_utc)
     if variant == "date +%s":
         return str(int(now_utc.timestamp()))
     if variant == "date +%Y-%m-%d" or variant == "date --iso-8601":
@@ -3094,7 +3095,7 @@ DYNAMIC_COMMANDS = {
     "who", "who am i", "who -b",
     "last", "last -n 5", "last -n 10", "last ubuntu", "last root",
     # Process and resource
-    "ps", "ps aux", "ps -ef", "ps -e", "ps aux --forest",
+    "ps", "ps aux", "ps -ef", "ps aux --forest",
     "pstree",
     "df -h", "df -H", "df",
     "free -h", "free -m", "free",
@@ -3179,7 +3180,6 @@ _DYNAMIC_DISPATCH = {
     # Process listing
     "ps aux":           lambda s, u, c, p: _fmt_ps_aux(u),
     "ps -ef":           lambda s, u, c, p: _fmt_ps_ef(u),
-    "ps -e":            lambda s, u, c, p: _fmt_ps_ef(u),
     "ps":               lambda s, u, c, p: _fmt_ps_short(u),
     "ps aux --forest":  lambda s, u, c, p: _fmt_ps_forest(u),
     "pstree":           lambda s, u, c, p: _fmt_pstree(),
@@ -3219,6 +3219,15 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
     # ── History commands (variable pipes/args, checked before DYNAMIC_COMMANDS gate) ──
     if stripped == "history" or stripped == "cat ~/.bash_history" or \
        stripped.startswith("history ") or stripped.startswith("history|"):
+        _hstages = text_tools.split_pipeline(stripped)
+        if _hstages and len(_hstages) > 1:
+            # history | any filter: the list flows through the normal pipeline
+            _ctx_h = _ctx(username, client_ip, client_port, vfs)
+            _res = sys_tools.run_pipeline(_hstages[1:], _ctx_h,
+                                          stdin=sys_tools.as_file(_handle_history(_hstages[0], vfs)))
+            if _res is not None:
+                vfs.last_status, vfs._status_set = _res[1], True
+                return _res[0]
         return _handle_history(stripped, vfs)
 
     # ── IMDS responses (IMDSv2 token, IMDSv2 GET, IMDSv1 GET) ──
@@ -3299,28 +3308,52 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
             _url_filename = _url_path.rstrip("/").split("/")[-1] or "index.html"
             _save_path = _wget_output if _wget_output else _url_filename
             _save_display = _save_path
-            _create_err = vfs.create_file(_save_path, "", username)
-            if _create_err:
-                if _wget_quiet:
-                    return ""
-                return _create_err
+            # Same reachability and body as curl (net_cmds/net_tools); wget 1.21 in
+            # a UTF-8 locale quotes names as ‘…’ (gnulib quote(), as xargs does).
+            _ts = datetime.now(_TZ_EET).strftime("%Y-%m-%d %H:%M:%S")
+            _head = f"--{_ts}--  {_wget_url}\n"
+            _ips = net_cmds.resolve(_host)
+            if not _ips:
+                vfs.last_status, vfs._status_set = 4, True
+                return "" if _wget_quiet else (
+                    _head + f"Resolving {_host} ({_host})... failed: Name or service not known.\n"
+                    f"wget: unable to resolve host address ‘{_host}’")  # [verify]
+            _ip = _ips[0]
+            _kind = net_cmds._kind(_ip)
+            _connect = f"Connecting to {_host} ({_host})|{_ip}|:{_port}... "
+            _resolving = "" if _host == _ip else f"Resolving {_host} ({_host})... {', '.join(_ips)}\n"
+            if _kind in ("loop", "own", "subnet"):
+                vfs.last_status, vfs._status_set = 4, True
+                why = "No route to host" if _kind == "subnet" else "Connection refused"
+                return "" if _wget_quiet else _head + _resolving + _connect + f"failed: {why}."
+            if _kind == "private":
+                return ("" if _wget_quiet else _head + _resolving + _connect) + _HANG_SENTINEL
+            _hp = (_host + _url_path).rstrip("/")
+            _body = _PERSONA_PUBLIC_IP if _hp in net_tools._IP_ECHO else ""
+            _size = len(_body)
+            _ctype = "text/plain" if _body else "application/octet-stream"
+            _werr = _redirect_target_error(_save_path, vfs, username)
+            if _werr is None:
+                sys_tools.write_file(_ctx(username, client_ip, client_port, vfs), _save_path, _body)
             if _wget_quiet:
+                if _werr:
+                    vfs.last_status, vfs._status_set = 3, True
+                    return f"{_save_display}: {_werr}\n\nCannot write to ‘{_save_display}’ ({_werr})."
                 return ""
-            _fake_ip = net_tools._fake_ip(_host)  # same address curl, dig and ping show
-            _ts = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-            _size = 1024
+            _out = (_head + _resolving + _connect + "connected.\n"
+                    "HTTP request sent, awaiting response... 200 OK\n"
+                    f"Length: {_size} [{_ctype}]\n"
+                    f"Saving to: ‘{_save_display}’\n")
+            if _werr:
+                vfs.last_status, vfs._status_set = 3, True
+                return _out + f"\n{_save_display}: {_werr}\n\nCannot write to ‘{_save_display}’ ({_werr})."  # [verify]
+            _speed = f"{_size / 0.000011 / 1e6:.2f} MB/s" if _size else "0.00 B/s"
             return (
-                f"--{_ts}--  {_wget_url}\n"
-                f"Resolving {_host} ({_host})... {_fake_ip}\n"
-                f"Connecting to {_host} ({_host})|{_fake_ip}|:{_port}... connected.\n"
-                f"HTTP request sent, awaiting response... 200 OK\n"
-                f"Length: {_size} (1.0K) [text/plain]\n"
-                f"Saving to: '{_save_display}'\n"
-                f"\n"
-                f"{_url_filename:<30}100%[===================>]   1.00K  --.-KB/s    in 0s\n"
-                f"\n"
-                f"{_ts} (3.81 MB/s) - '{_save_display}' saved [{_size}/{_size}]"
-            )
+                _out + "\n"
+                f"{_url_filename:<20}100%[===================>] {_size:>7}  --.-KB/s    in 0s      \n"
+                "\n"
+                f"{_ts} ({_speed}) - ‘{_save_display}’ saved [{_size}/{_size}]"
+            )  # [verify] bar layout for an 80-column terminal
 
     # ── Deterministic nc/ncat/netcat listen simulation (pre-gate) ──
     _nc_parts = stripped.split()
@@ -3356,7 +3389,7 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
         # ── Generic emulation for whole command families (anything the exact
         #    tables above don't pin) ──
         _base = _wget_parts[0] if _wget_parts else ""
-        if _base == "curl":
+        if _base == "curl" and text_tools.split_pipeline(stripped) == [stripped]:
             return net_tools.curl(
                 stripped, vfs=vfs, username=username, public_ip=_PERSONA_PUBLIC_IP,
                 on_request=lambda ev: _log_net_request(ev, client_ip, client_port),
@@ -4526,7 +4559,7 @@ def _ctx(username, client_ip, client_port, vfs) -> "sys_tools.Ctx":
         run=run,
         fs=_text_source(vfs, username, client_ip, client_port),
         log_net=lambda ev: _log_net_request(ev, client_ip, client_port),
-        extra={"absent": _ABSENT_BINARIES},
+        extra={"absent": _ABSENT_BINARIES, "static": STATIC_RESPONSES.get},
     )
 
 
@@ -4846,8 +4879,7 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
         _res = None
         if len(_stages) == 1 and _bases[0] in sys_tools.HANDLERS:
             _res = sys_tools.run_line(cmdline, ctx)
-        elif len(_stages) > 1 and _bases[0] != "curl" and \
-                any(b in sys_tools.HANDLERS for b in _bases):
+        elif len(_stages) > 1 and any(b in sys_tools.HANDLERS for b in _bases):
             _res = sys_tools.run_pipeline(_stages, ctx)
         if _res is not None:
             vfs.last_status = _res[1]
