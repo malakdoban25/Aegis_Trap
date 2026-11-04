@@ -3,6 +3,8 @@ from datetime import datetime
 from fnmatch import fnmatch
 from typing import Dict, Set
 
+import persona_clock
+
 
 @dataclass
 class Directory:
@@ -172,6 +174,7 @@ class VirtualFileSystem:
             "52 6    1 * *   root    test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.monthly; }\n"
         )
         etc.contents["hostname"] = "ip-172-31-37-204"
+        etc.contents["timezone"] = persona_clock.NAME  # Debian/Ubuntu keep the zone name here
         etc.contents["hosts"] = "127.0.0.1 localhost\n127.0.1.1 ip-172-31-37-204\n172.31.37.204 ip-172-31-37-204.eu-central-1.compute.internal ip-172-31-37-204\n\n# The following lines are desirable for IPv6 capable hosts\n::1 ip6-localhost ip6-loopback\nfe00::0 ip6-localnet\nff00::0 ip6-mcastprefix\nff02::1 ip6-allnodes\nff02::2 ip6-allrouters\nff02::3 ip6-allhosts"
         etc.contents["os-release"] = (
             'PRETTY_NAME="Ubuntu 22.04.5 LTS"\n'
@@ -1022,7 +1025,7 @@ class VirtualFileSystem:
         if not parts:
             return "mkdir: cannot create directory"
 
-        _now = datetime.now().strftime("%b %e %H:%M")
+        _now = persona_clock.naive_now().strftime("%b %e %H:%M")
 
         if "-p" in flags:
             cur = self.root
@@ -1073,16 +1076,16 @@ class VirtualFileSystem:
                     errors.append(f"touch: cannot touch '{name}': Permission denied")
                     continue
                 if file_name in d.files:
-                    d.file_mtimes[file_name] = datetime.now().strftime("%b %e %H:%M")
+                    d.file_mtimes[file_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
                 else:
-                    d.subdir_mtimes[file_name] = datetime.now().strftime("%b %e %H:%M")
+                    d.subdir_mtimes[file_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
                 continue
             if not self.can_write_dir(full.rsplit("/", 1)[0] or "/", username):
                 errors.append(f"touch: cannot touch '{name}': Permission denied")
                 continue
             d.files.add(file_name)
             d.file_owners[file_name] = (username, username)
-            d.file_mtimes[file_name] = datetime.now().strftime("%b %e %H:%M")
+            d.file_mtimes[file_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
         return "\n".join(errors) if errors else None
 
     def do_rm(self, flags: list, args: list, username: str = "ubuntu") -> str | None:
@@ -1471,7 +1474,7 @@ class VirtualFileSystem:
         dst_dir.files.add(dst_name)
         dst_dir.contents[dst_name] = src_dir.contents.get(src_name, "")
         dst_dir.file_owners[dst_name] = (username, username)
-        dst_dir.file_mtimes[dst_name] = datetime.now().strftime("%b %e %H:%M")
+        dst_dir.file_mtimes[dst_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
         return ("", 0)
 
     def do_mv(self, flags: list, args: list, username: str = "ubuntu") -> tuple[str, int]:
@@ -1525,7 +1528,7 @@ class VirtualFileSystem:
         dst_dir.files.add(dst_name)
         dst_dir.contents[dst_name] = src_dir.contents.get(src_name, "")
         dst_dir.file_owners[dst_name] = src_dir.file_owners.get(src_name, (username, username))
-        dst_dir.file_mtimes[dst_name] = datetime.now().strftime("%b %e %H:%M")
+        dst_dir.file_mtimes[dst_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
         # Remove from source
         src_dir.files.discard(src_name)
         src_dir.contents.pop(src_name, None)
@@ -1545,7 +1548,7 @@ class VirtualFileSystem:
         d.files.add(file_name)
         d.contents[file_name] = content
         d.file_owners[file_name] = (owner, owner)
-        d.file_mtimes[file_name] = datetime.now().strftime("%b %e %H:%M")
+        d.file_mtimes[file_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
         return None
 
     def do_ln(self, flags: list, args: list) -> tuple[str, int]:

@@ -35,6 +35,8 @@ _DAY_MONTH = re.compile(
 
 
 def normalize(text: str) -> str:
+    # Africa/Cairo switches EET <-> EEST with the season of the run date.
+    text = re.sub(r"\bEEST\b", "EET", text)
     return re.sub(r"\d+", "0", _DAY_MONTH.sub("Xxx", text))
 
 

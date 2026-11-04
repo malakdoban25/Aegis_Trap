@@ -266,7 +266,7 @@ def dig(argv, ctx, stdin):
         return R(out="\n".join(recs))
     ttl = 264 + _h(fq) % 30
     answer = [f"{fq}\t\t{ttl}\tIN\t{rtype}\t{r}" for r in recs]
-    now = datetime.now(PERSONA_TZ).strftime("%a %b %d %H:%M:%S EET %Y")
+    now = datetime.now(PERSONA_TZ).strftime("%a %b %d %H:%M:%S %Z %Y")
     qid = _h(fq + rtype + now) % 65536
     lines = ["", f"; <<>> DiG 9.18.30-0ubuntu0.22.04.2-Ubuntu <<>> {' '.join(args)}",  # [verify] version
              ";; global options: +cmd", ";; Got answer:",

@@ -2,9 +2,11 @@ import socket, sys, threading, os, time, random, json, uuid
 import paramiko
 from datetime import datetime, timedelta
 import events
+import persona_clock
 import sftp_server
 from bedrock_analyzer import generate_report
 from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL, EXIT_SENTINEL
+import time_tools
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 SSH_PORT = 2222
@@ -522,10 +524,11 @@ class SSHServerHandler(paramiko.ServerInterface):
         # honeypot's own command output (df: 11% of /, free: 11% mem, uptime:
         # ~0.0 load, ps: 14 processes, ens5/172.31.37.204). The two-column
         # layout uses fixed field widths so values align like the real tool.
-        now_str = datetime.utcnow().strftime("%a %b %d %H:%M:%S UTC %Y")
+        # Times are on the persona clock (Africa/Cairo), like `date` in the shell.
+        now_str = time_tools.strftime(time_tools.DATE_DEFAULT, persona_clock.now())
         # "Last login" is rendered relative to now so it is always a plausible
         # recent past login (space-padded day to match real `last`/login output).
-        _ll = datetime.utcnow() - timedelta(days=13, hours=1, minutes=57, seconds=17)
+        _ll = persona_clock.naive_now() - timedelta(days=13, hours=1, minutes=57, seconds=17)
         last_login = f"{_ll:%a %b} {_ll.day:2d} {_ll:%H:%M:%S %Y}"
         motd = (
             "Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 6.8.0-1046-aws x86_64)\r\n"

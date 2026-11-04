@@ -13,11 +13,12 @@ import shlex
 from datetime import datetime, timedelta
 from fnmatch import fnmatch
 
+import persona_clock
 import text_tools
 from vfs import str_to_mode
 from sys_tools import R, handler, abspath, can_write
 
-_NOW = datetime.now
+_NOW = persona_clock.naive_now
 
 
 # ── VFS metadata ─────────────────────────────────────────────────────────
@@ -536,7 +537,8 @@ _FTYPE = {True: "directory", False: "regular file"}
 
 def _stat_time(t: datetime, path: str) -> str:
     ns = int(hashlib.md5(path.encode()).hexdigest()[:8], 16) % 1000000000
-    return t.strftime("%Y-%m-%d %H:%M:%S.") + f"{ns:09d} +0200"  # persona clock is EET
+    local = t.replace(tzinfo=persona_clock.TZ)
+    return t.strftime("%Y-%m-%d %H:%M:%S.") + f"{ns:09d} {persona_clock.offset(local)}"
 
 
 @handler("stat")

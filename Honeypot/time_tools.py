@@ -1,5 +1,5 @@
 """
-date and timedatectl on the persona clock (EET, UTC+2), coreutils 8.32 /
+date and timedatectl on the persona clock (Africa/Cairo), coreutils 8.32 /
 systemd 249 formats.
 
 The exact `date` forms in state_manager's tables still answer first; this
@@ -10,10 +10,11 @@ output does not depend on the host's C library (Windows has no %e or %-d).
 import re
 from datetime import datetime, timedelta, timezone
 
+import persona_clock
 from sys_tools import R, PERSONA_TZ, handler, usage_err
 
 PASSWORD_SENTINEL = "\x00__PASSWORD__\x00"
-TZ_NAME = "Africa/Cairo"  # the instance's zone (Malak, 2026-11-04)
+TZ_NAME = persona_clock.NAME
 _DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 _MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
            "September", "October", "November", "December"]
@@ -63,7 +64,7 @@ def strftime(fmt: str, t: datetime) -> str:
             continue
         val = {"a": _DAYS[t.weekday()][:3], "A": _DAYS[t.weekday()], "b": _MONTHS[t.month - 1][:3],
                "h": _MONTHS[t.month - 1][:3], "B": _MONTHS[t.month - 1], "p": "AM" if t.hour < 12 else "PM",
-               "P": "am" if t.hour < 12 else "pm", "Z": "UTC" if t.utcoffset() == timedelta(0) else "EET",
+               "P": "am" if t.hour < 12 else "pm", "Z": t.tzname() or "UTC",
                "z": _offset(t), "n": "\n", "t": "\t", "%": "%", "s": str(int(t.timestamp())),
                "N": f"{t.microsecond * 1000:09d}"}.get(d)
         if val is None:
@@ -195,7 +196,7 @@ def timedatectl(argv, ctx, stdin):
         return R(out=f"               Local time: {strftime('%a %Y-%m-%d %H:%M:%S %Z', now)}\n"
                      f"           Universal time: {strftime('%a %Y-%m-%d %H:%M:%S UTC', utc)}\n"
                      f"                 RTC time: {strftime('%a %Y-%m-%d %H:%M:%S', utc)}\n"
-                     f"                Time zone: {TZ_NAME} (EET, +0200)\n"
+                     f"                Time zone: {TZ_NAME} ({now.tzname()}, {_offset(now)})\n"
                      "System clock synchronized: yes\n"
                      "              NTP service: active\n"
                      "          RTC in local TZ: no")  # [verify] systemd 249 layout

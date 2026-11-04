@@ -10,6 +10,7 @@ from vfs import BIN_DIRS, VirtualFileSystem
 from shell_utils import extract_base_cmd
 import text_tools
 import net_tools
+import persona_clock
 import sys_tools
 import text_filters  # noqa: F401  (registers handlers)
 import file_tools  # noqa: F401
@@ -1358,8 +1359,8 @@ PERSONA_DATA["lshw_short"] = (
 _UPTIME_DAYS = random.randint(15, 45)
 FAKE_BOOT_TIME = datetime.now(timezone.utc) - timedelta(days=_UPTIME_DAYS, hours=random.randint(0, 23), minutes=random.randint(0, 59))
 
-# Persona timezone: EET (UTC+2)
-_TZ_EET = timezone(timedelta(hours=2))
+# Persona timezone: Africa/Cairo (EET/EEST), see persona_clock.py
+_TZ_EET = persona_clock.TZ
 
 
 def _uptime_delta():
@@ -1415,7 +1416,7 @@ def _fmt_date(variant, username):
         # Real Linux format: "Wed Feb 26 14:23:45 EET 2026" (day space-padded: "Nov  4")
         return time_tools.strftime(time_tools.DATE_DEFAULT, now_eet)
     if variant == "date -R":
-        return now_eet.strftime("%a, %d %b %Y %H:%M:%S +0200")
+        return now_eet.strftime("%a, %d %b %Y %H:%M:%S %z")
     if variant == "date -u":
         return time_tools.strftime(time_tools.DATE_DEFAULT, now_utc)
     if variant == "date +%s":
@@ -1427,7 +1428,7 @@ def _fmt_date(variant, username):
     if variant in ("date '+%Y-%m-%d %H:%M:%S'", 'date "+%Y-%m-%d %H:%M:%S"'):
         return now_eet.strftime("%Y-%m-%d %H:%M:%S")
     if variant == "date --iso-8601=seconds":
-        return now_eet.strftime("%Y-%m-%dT%H:%M:%S+02:00")
+        return now_eet.strftime("%Y-%m-%dT%H:%M:%S") + persona_clock.offset(now_eet, colon=True)
     return None
 
 
@@ -2533,7 +2534,7 @@ def _fmt_systemctl_status():
         "    State: running\n"
         "     Jobs: 0 queued\n"
         "   Failed: 0 units\n"
-        "    Since: " + FAKE_BOOT_TIME.astimezone(_TZ_EET).strftime("%a %Y-%m-%d %H:%M:%S EET") + "; " + _fmt_uptime_since_short() + " ago\n"
+        "    Since: " + FAKE_BOOT_TIME.astimezone(_TZ_EET).strftime("%a %Y-%m-%d %H:%M:%S %Z") + "; " + _fmt_uptime_since_short() + " ago\n"
         "   CGroup: /\n"
         "           |-init.scope\n"
         "           | `-1 /sbin/init\n"
@@ -2570,7 +2571,7 @@ def _fmt_service_status_all():
 def _fmt_systemctl_ssh():
     """systemctl status ssh / sshd."""
     boot_eet = FAKE_BOOT_TIME.astimezone(_TZ_EET)
-    boot_str = boot_eet.strftime("%a %Y-%m-%d %H:%M:%S EET")
+    boot_str = boot_eet.strftime("%a %Y-%m-%d %H:%M:%S %Z")
     days_ago = _fmt_uptime_since_short()
     return (
         "* ssh.service - OpenBSD Secure Shell server\n"
@@ -2591,7 +2592,7 @@ def _fmt_systemctl_ssh():
 def _fmt_systemctl_cron():
     """systemctl status cron / crond."""
     boot_eet = FAKE_BOOT_TIME.astimezone(_TZ_EET)
-    boot_str = boot_eet.strftime("%a %Y-%m-%d %H:%M:%S EET")
+    boot_str = boot_eet.strftime("%a %Y-%m-%d %H:%M:%S %Z")
     days_ago = _fmt_uptime_since_short()
     return (
         "* cron.service - Regular background program processing daemon\n"
@@ -2677,7 +2678,7 @@ def _fmt_unit_status(name: str) -> str:
     if name == "cron.service":
         return _fmt_systemctl_cron()
     desc, path, enabled, pid, proc, cmd, tasks, mem, cpu, docs = _UNITS[name]
-    boot_str = FAKE_BOOT_TIME.astimezone(_TZ_EET).strftime("%a %Y-%m-%d %H:%M:%S EET")
+    boot_str = FAKE_BOOT_TIME.astimezone(_TZ_EET).strftime("%a %Y-%m-%d %H:%M:%S %Z")
     preset = "" if enabled == "static" else "; vendor preset: enabled"
     return (
         f"* {name} - {desc}\n"
@@ -2931,8 +2932,8 @@ def _fmt_journalctl_list_boots():
     """journalctl --list-boots — single boot entry."""
     boot_eet = FAKE_BOOT_TIME.astimezone(_TZ_EET)
     now_eet = datetime.now(_TZ_EET)
-    boot_str = boot_eet.strftime("%a %Y-%m-%d %H:%M:%S EET")
-    now_str = now_eet.strftime("%a %Y-%m-%d %H:%M:%S EET")
+    boot_str = boot_eet.strftime("%a %Y-%m-%d %H:%M:%S %Z")
+    now_str = now_eet.strftime("%a %Y-%m-%d %H:%M:%S %Z")
     boot_id = format(abs(hash(FAKE_BOOT_TIME.isoformat())) % (2**128), '032x')
     return f" 0 {boot_id} {boot_str}--{now_str}"
 

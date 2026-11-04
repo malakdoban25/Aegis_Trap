@@ -17,13 +17,12 @@ from persona facts, [verify] still to be checked on a real 22.04 box.
 import re
 import shlex
 from dataclasses import dataclass, field
-from datetime import timedelta, timezone
-
+import persona_clock
 import text_tools
 
 HANG_SENTINEL = "\x00__HANG__\x00"
-# The persona clock (same offset as `date`, ps and systemctl in state_manager).
-PERSONA_TZ = timezone(timedelta(hours=2), "EET")
+# The persona clock: Africa/Cairo (persona_clock.py), shared with state_manager.
+PERSONA_TZ = persona_clock.TZ
 _SENTINELS = ("\x00__HANG__\x00", "\x00__PASSWORD__\x00", "\x00__EXIT__\x00")
 
 
