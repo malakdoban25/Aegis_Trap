@@ -41,7 +41,10 @@ def normalize(text: str) -> str:
 # Login history is generated from an RNG seeded with the fake boot time, which
 # moves with the clock, so the rows themselves differ between runs. Only the
 # row count is compared for these.
-VOLATILE = {"last", "last -n 5", "last -n 10", "last ubuntu", "journalctl --list-boots"}
+VOLATILE = {"last", "last -n 5", "last -n 10", "last ubuntu", "journalctl --list-boots",
+            # random salts / random bytes, by design
+            "openssl passwd -1 password", "openssl rand -base64 32", "openssl rand -hex 32",
+            "python3 -c \"import crypt; print(crypt.crypt('password'))\""}
 
 
 def same(cmd: str, a: str, b: str) -> bool:

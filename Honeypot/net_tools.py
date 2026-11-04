@@ -102,10 +102,16 @@ _PROTOCOLS = {
 _RESERVED_TLDS = {"invalid", "test", "local", "localdomain", "example", "onion", "internal"}
 
 
+# Addresses captured on the real instance; every tool resolves these the same way.
+KNOWN_A = {"example.com": ["104.18.26.120", "104.18.27.120"], "google.com": ["172.217.23.46"]}  # [real]
+
+
 def _fake_ip(host: str) -> str:
     """Stable fake address for a public host name (same formula as wget)."""
     if re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", host):
         return host
+    if host.lower() in KNOWN_A:
+        return KNOWN_A[host.lower()][0]
     hv = sum(ord(c) for c in host)
     return f"104.{21 + hv % 200}.{hv % 256}.{(hv * 7) % 255 + 1}"
 

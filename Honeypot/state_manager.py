@@ -10,6 +10,13 @@ from vfs import BIN_DIRS, VirtualFileSystem
 from shell_utils import extract_base_cmd
 import text_tools
 import net_tools
+import sys_tools
+import text_filters  # noqa: F401  (registers handlers)
+import file_tools  # noqa: F401
+import sys_info  # noqa: F401
+import user_tools  # noqa: F401
+import net_cmds  # noqa: F401
+import archive_tools  # noqa: F401
 
 
 PERSONA_DATA = {
@@ -3092,7 +3099,6 @@ DYNAMIC_COMMANDS = {
     "df -h", "df -H", "df",
     "free -h", "free -m", "free",
     "lsof", "lsof -i", "lsof -i :22",
-    "crontab -l",
     "systemctl status", "service --status-all",
     "systemctl status ssh", "systemctl status sshd", "service ssh status",
     "systemctl status cron",
@@ -3188,8 +3194,6 @@ _DYNAMIC_DISPATCH = {
     "lsof -i :22":      lambda s, u, c, p: _fmt_lsof_i_22(c, p),
     "lsof -i":          lambda s, u, c, p: _fmt_lsof_i(c, p),
     "lsof":             lambda s, u, c, p: _fmt_lsof(c),
-    # Crontab
-    "crontab -l":   lambda s, u, c, p: "no crontab for " + u,
     # Service/systemctl
     "systemctl status":         lambda s, u, c, p: _fmt_systemctl_status(),
     "service --status-all":     lambda s, u, c, p: _fmt_service_status_all(),
@@ -3302,9 +3306,7 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
                 return _create_err
             if _wget_quiet:
                 return ""
-            _hv = sum(ord(c) for c in _host)
-            _fake_ip = _host if re.match(r'^\d{1,3}(?:\.\d{1,3}){3}$', _host) else \
-                f"104.{21 + _hv % 200}.{_hv % 256}.{(_hv * 7) % 255 + 1}"
+            _fake_ip = net_tools._fake_ip(_host)  # same address curl, dig and ping show
             _ts = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
             _size = 1024
             return (
@@ -4020,11 +4022,14 @@ def _expand_variables(cmdline: str, vfs, username: str = "ubuntu") -> str:
         "PS1":          r'\[\e]0;\u@\h: \w\a\]${debian_chroot:+($debian_chroot)}\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ ',
     }
 
+    _vars["?"] = str(getattr(vfs, "last_status", 0))
+    _vars.update(getattr(vfs, "shell_vars", {}))
+
     def _replacer(m):
         name = m.group(1) or m.group(2)
         return _vars.get(name, m.group(0))
 
-    expanded = re.sub(r'\$\{([^}]+)\}|\$(\w+|\$)', _replacer, cmdline)
+    expanded = re.sub(r'\$\{([^}]+)\}|\$(\w+|\$|\?)', _replacer, cmdline)
 
     # Quote-aware tilde expansion: ~ or ~/ at a word boundary, not inside quotes
     result = []
@@ -4221,8 +4226,13 @@ def _stderr_redirected_to_devnull(cmdline: str) -> bool:
 
 
 def _split_command_sequence(cmdline: str) -> list | None:
-    """Split cmdline on unquoted ; and && separators. Returns None if none found."""
+    """Split cmdline on unquoted ;, && and || separators.
+
+    Returns [(operator_before_part, part), ...] (None for the first part),
+    or None when there is no separator.
+    """
     parts = []
+    ops = [None]
     current = []
     in_single = False
     in_double = False
@@ -4244,13 +4254,15 @@ def _split_command_sequence(cmdline: str) -> list | None:
         elif c == ';' and not in_single and not in_double:
             has_separator = True
             parts.append("".join(current).strip())
+            ops.append(";")
             current = []
             i += 1
             continue
-        elif (c == '&' and not in_single and not in_double
-              and i + 1 < len(cmdline) and cmdline[i + 1] == '&'):
+        elif (c in '&|' and not in_single and not in_double
+              and i + 1 < len(cmdline) and cmdline[i + 1] == c):
             has_separator = True
             parts.append("".join(current).strip())
+            ops.append(c * 2)
             current = []
             i += 2
             continue
@@ -4260,7 +4272,7 @@ def _split_command_sequence(cmdline: str) -> list | None:
     parts.append("".join(current).strip())
     if not has_separator:
         return None
-    return [p for p in parts if p]
+    return [(op, p) for op, p in zip(ops, parts) if p]
 
 
 # File commands whose unquoted wildcard arguments are expanded shell-style.
@@ -4384,6 +4396,9 @@ def _run_text_pipeline(cmdline: str, username: str, client_ip: str, client_port:
     stages = text_tools.split_pipeline(cmdline)
     if stages is None:
         return None
+    first_base = extract_base_cmd(stages[0])
+    if len(stages) > 1 and first_base != "ps" and first_base in sys_tools.HANDLERS:
+        return None  # sys_tools.run_pipeline keeps the first stage's stderr out of the pipe
     parsed = [text_tools.strip_redirects(st) for st in stages]
     if any(p is None or not p[0] for p in parsed):
         return None
@@ -4420,13 +4435,18 @@ def _run_text_pipeline(cmdline: str, username: str, client_ip: str, client_port:
     if not first_hidden:
         errors.extend(stage_err)
 
+    last = res if first_is_tool else None
     for argv, hidden in parsed[1:]:
         if argv[0] == "cat":
             continue
-        res = text_tools.run(argv, data, fs)
+        res = last = text_tools.run(argv, data, fs)
         if not hidden:
             errors.extend(res.err)
         data = "\n".join(res.out)
+    if last is not None:
+        # exit status of the pipeline = status of its last tool ($?, && and ||)
+        vfs.last_status = last.status if last.status is not None else (0 if data else 1)
+        vfs._status_set = True
     return "\n".join(errors + ([data] if data else []))
 
 
@@ -4437,46 +4457,240 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
 
     The response is always a string built by deterministic code. Commands
     that no specific handler covers go to _deterministic_fallback().
+    Sets vfs.last_status ($?) for &&, || and $?.
     """
     cmdline = cmdline.strip()
     if not cmdline:
         return vfs.snapshot(), ""
+    if _record_history:
+        # Live session commands (not written to the .bash_history file)
+        vfs.session_history.append(cmdline)
 
-    # Quote-aware command sequence detection
+    loop = _run_for_loop(cmdline, username, client_ip, client_port, vfs=vfs)
+    if loop is not None:
+        return vfs.snapshot(), loop
+
+    # Quote-aware command sequence detection (; && ||)
     _chain_parts = _split_command_sequence(cmdline)
     if _chain_parts is not None:
-        if _record_history:
-            vfs.session_history.append(cmdline)
         combined_output = []
-        for part in _chain_parts:
+        status = 0
+        for op, part in _chain_parts:
+            if (op == "&&" and status != 0) or (op == "||" and status == 0):
+                continue
             _snap, result = update_state_and_snapshot(
                 part, username, client_ip, client_port, vfs=vfs, _record_history=False, _in_chain=True
             )
+            status = vfs.last_status
             if result:
                 combined_output.append(result)
+            if EXIT_SENTINEL in result or result.endswith(_HANG_SENTINEL):
+                break
+        vfs.last_status = status
         return vfs.snapshot(), "\n".join(combined_output) if combined_output else ""
 
-    # Track live session commands on VFS object (not written to .bash_history file)
-    if _record_history:
-        vfs.session_history.append(cmdline)
+    vfs._status_set = False
+    response = _run_single(cmdline, username, client_ip, client_port, vfs=vfs, _in_chain=_in_chain)
+    if not vfs._status_set:
+        vfs.last_status = _guess_status(cmdline, response)
+    return vfs.snapshot(), response
 
+
+def _guess_status(cmdline: str, response: str) -> int:
+    """Exit status for handlers that do not report one (best effort)."""
+    base = extract_base_cmd(cmdline)
+    first = response.split("\n", 1)[0]
+    if "command not found" in first:
+        return 127
+    if base in ("grep", "egrep", "fgrep") and not response:
+        return 1
+    if re.search(r": (No such file or directory|Permission denied|Operation not permitted|"
+                 r"Is a directory|Not a directory|invalid option|unrecognized option|"
+                 r"missing operand|cannot access|Authentication failure)", first):
+        return 1
+    return 0
+
+
+def _ctx(username, client_ip, client_port, vfs) -> "sys_tools.Ctx":
+    def run(line: str) -> str:
+        _s, out = update_state_and_snapshot(line, username, client_ip, client_port, vfs=vfs,
+                                            _record_history=False, _in_chain=False)
+        return sys_tools.strip_sentinels(out)
+    return sys_tools.Ctx(
+        vfs=vfs, username=username, client_ip=client_ip, client_port=client_port,
+        persona=lambda c: get_persona_response(c, username, client_ip, client_port),
+        data=lambda k: PERSONA_DATA.get(k, ""),
+        run=run,
+        fs=_text_source(vfs, username, client_ip, client_port),
+        log_net=lambda ev: _log_net_request(ev, client_ip, client_port),
+        extra={"absent": _ABSENT_BINARIES},
+    )
+
+
+def _find_close_paren(s: str, start: int) -> int:
+    """Index of the ')' closing the '(' just before `start`, or -1 (quote-aware)."""
+    depth, i = 1, start
+    in_s = in_d = False
+    while i < len(s):
+        c = s[i]
+        if c == "\\" and not in_s:
+            i += 2
+            continue
+        if c == "'" and not in_d:
+            in_s = not in_s
+        elif c == '"' and not in_s:
+            in_d = not in_d
+        elif not in_s and not in_d:
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    return i
+        i += 1
+    return -1
+
+
+def _substitute_commands(cmdline: str, run) -> str:
+    """Expand $(...) and `...` outside single quotes, like bash."""
+    if "$(" not in cmdline and "`" not in cmdline:
+        return cmdline
+    out, i = [], 0
+    in_s = in_d = False
+    while i < len(cmdline):
+        c = cmdline[i]
+        if c == "\\" and not in_s and i + 1 < len(cmdline):
+            out.append(cmdline[i:i + 2])
+            i += 2
+            continue
+        if c == "'" and not in_d:
+            in_s = not in_s
+        elif c == '"' and not in_s:
+            in_d = not in_d
+        inner = None
+        if not in_s and cmdline.startswith("$(", i) and not cmdline.startswith("$((", i):
+            end = _find_close_paren(cmdline, i + 2)
+            if end != -1:
+                inner, nxt = cmdline[i + 2:end], end + 1
+        elif not in_s and c == "`":
+            end = cmdline.find("`", i + 1)
+            if end != -1:
+                inner, nxt = cmdline[i + 1:end], end + 1
+        if inner is None:
+            out.append(c)
+            i += 1
+            continue
+        text = run(inner).rstrip("\n")
+        if in_d:
+            out.append(re.sub(r'(["\\$`])', r"\\\1", text))
+        else:
+            out.append(" ".join(shlex.quote(w) for w in text.split()))
+        i = nxt
+    return "".join(out)
+
+
+_FOR_RE = re.compile(r"^for\s+([A-Za-z_]\w*)\s+in\s+(.*?)\s*;\s*do\s+(.*?)\s*;?\s*done\b\s*(.*)$", re.S)
+_FOR_MAX = 300
+
+
+def _brace_expand(word: str) -> list:
+    m = re.search(r"\{(-?\d+)\.\.(-?\d+)\}", word)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        step = 1 if b >= a else -1
+        nums = list(range(a, b + step, step))[:_FOR_MAX]
+        return [x for n in nums for x in _brace_expand(word[:m.start()] + str(n) + word[m.end():])]
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", word)
+    if m:
+        return [x for alt in m.group(1).split(",")
+                for x in _brace_expand(word[:m.start()] + alt + word[m.end():])]
+    return [word]
+
+
+def _run_for_loop(cmdline, username, client_ip, client_port, *, vfs):
+    """`for x in LIST; do BODY; done [| filter ...]`: returns the output, or None."""
+    m = _FOR_RE.match(cmdline)
+    if not m:
+        return None
+    var, words, body, rest = m.groups()
+    ctx = _ctx(username, client_ip, client_port, vfs)
+    words = _substitute_commands(words, ctx.run)
+    try:
+        items = [x for w in shlex.split(words) for x in _brace_expand(w)]
+    except ValueError:
+        return "-bash: syntax error: unexpected end of file"
+    expanded = []
+    for it in items:
+        globbed = vfs.glob(it) if any(ch in it for ch in "*?[") else []
+        expanded.extend(globbed or [it])
+    outputs = []
+    pat = re.compile(r"\$\{" + var + r"\}|\$" + var + r"\b")
+    for it in expanded[:_FOR_MAX]:
+        line = pat.sub(lambda _m: it, body)
+        _s, out = update_state_and_snapshot(line, username, client_ip, client_port, vfs=vfs,
+                                            _record_history=False, _in_chain=True)
+        out = sys_tools.strip_sentinels(out)
+        if out:
+            outputs.append(out)
+    text = "\n".join(outputs)
+    rest = rest.strip()
+    vfs.last_status = 0
+    if rest.startswith("|") and not rest.startswith("||"):
+        stages = text_tools.split_pipeline(rest[1:].strip())
+        if stages:
+            res = sys_tools.run_pipeline(stages, ctx, stdin=sys_tools.as_file(text))
+            if res is not None:
+                vfs.last_status = res[1]
+                return res[0]
+    if rest.startswith((";", "&&")):
+        _s, more = update_state_and_snapshot(rest.lstrip(";&").strip(), username, client_ip, client_port,
+                                             vfs=vfs, _record_history=False, _in_chain=True)
+        text = "\n".join(x for x in (text, more) if x)
+    return text
+
+
+_ASSIGN_PREFIX = re.compile(r"""^([A-Za-z_]\w*)=('[^']*'|"[^"]*"|[^\s;|&<>'"]*)(\s+|$)""")
+
+
+def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *, vfs, _in_chain: bool) -> str:
+    """One command (no ; && ||): returns its terminal text."""
     # Detect unmatched quotes before dispatch
     try:
         shlex.split(cmdline)
     except ValueError:
         if cmdline.count('"') % 2 != 0:
-            return vfs.snapshot(), 'bash: unexpected EOF while looking for matching `"'
-        return vfs.snapshot(), "bash: unexpected EOF while looking for matching `'"
+            return 'bash: unexpected EOF while looking for matching `"'
+        return "bash: unexpected EOF while looking for matching `'"
 
-    # Expand shell variables before dispatch
+    # Expand shell variables, then $(...) / `...` command substitution
     cmdline = _expand_variables(cmdline, vfs, username)
+    ctx = _ctx(username, client_ip, client_port, vfs)
+    cmdline = _substitute_commands(cmdline, ctx.run).strip()
+    if not cmdline:
+        return ""
+
+    # NAME=value prefixes: alone they set a shell variable, before a command
+    # they only apply to that command (and change nothing we model).
+    _assigned = {}
+    while True:
+        _m = _ASSIGN_PREFIX.match(cmdline)
+        if not _m:
+            break
+        _val = _m.group(2)
+        if _val[:1] in ("'", '"'):
+            _val = _val[1:-1]
+        _assigned[_m.group(1)] = _val
+        cmdline = cmdline[_m.end():].lstrip()
+    if not cmdline:
+        vfs.shell_vars.update(_assigned)
+        return ""
 
     # Expand unquoted filename globs (e.g. `ls *.py`) against the VFS, like a shell
     cmdline = _expand_globs(cmdline, vfs)
 
     parsed = parse_command(cmdline)
     if parsed is None:
-        return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
+        return _deterministic_fallback(cmdline, client_ip, client_port)
 
     cmd = parsed["base"]
     flags = parsed["flags"]
@@ -4485,17 +4699,32 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
     # ===== OS Persona Commands =====
     persona_resp = get_persona_response(cmdline, username, client_ip, client_port)
     if persona_resp is not None:
-        return vfs.snapshot(), persona_resp
+        return persona_resp
 
     # ===== Dynamic Time-Sensitive Commands =====
     dynamic_resp = _get_dynamic_response(cmdline, username, client_ip, vfs, client_port)
     if dynamic_resp is not None:
-        return vfs.snapshot(), dynamic_resp
+        return dynamic_resp
 
     # ===== Text tools (grep/head/tail/wc) and pipelines into them =====
     text_resp = _run_text_pipeline(cmdline, username, client_ip, client_port, vfs=vfs, in_chain=_in_chain)
     if text_resp is not None:
-        return vfs.snapshot(), text_resp
+        return text_resp
+
+    # ===== Generic command families (sys_tools handlers) and pipelines into them =====
+    _stages = text_tools.split_pipeline(cmdline)
+    if _stages:
+        _bases = [extract_base_cmd(st) for st in _stages]
+        _res = None
+        if len(_stages) == 1 and _bases[0] in sys_tools.HANDLERS:
+            _res = sys_tools.run_line(cmdline, ctx)
+        elif len(_stages) > 1 and _bases[0] != "curl" and \
+                any(b in sys_tools.HANDLERS for b in _bases):
+            _res = sys_tools.run_pipeline(_stages, ctx)
+        if _res is not None:
+            vfs.last_status = _res[1]
+            vfs._status_set = True
+            return _res[0]
 
     # ===== Privilege Escalation Interception =====
     # sudo <anything> (except sudo -l, sudo -V, sudo --version which are in COMMAND_MAP)
@@ -4505,7 +4734,7 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
             "Sorry, try again.\n"
             "sudo: 3 incorrect password attempts"
         )
-        return vfs.snapshot(), resp
+        return resp
 
     # su — distinguish existing vs non-existent target users
     if cmd == "su":
@@ -4520,40 +4749,40 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
                 _su_target = _tok
                 break
         if _su_target and _su_target not in {"root", "ubuntu"}:
-            return vfs.snapshot(), f"su: user {_su_target} does not exist"
-        return vfs.snapshot(), "Password: " + PASSWORD_SENTINEL + "su: Authentication failure"
+            return f"su: user {_su_target} does not exist"
+        return "Password: " + PASSWORD_SENTINEL + "su: Authentication failure"
 
     # Permission-denied files (exist but unreadable by non-root)
     if cmd == "cat" and len(args) == 1 and args[0] in _PERMISSION_DENIED_FILES:
-        return vfs.snapshot(), f"cat: {args[0]}: Permission denied"
+        return f"cat: {args[0]}: Permission denied"
     if cmd == "cat" and len(args) == 1 and text_tools.is_proc_mem(vfs._resolve_path(args[0])):
-        return vfs.snapshot(), f"cat: {args[0]}: {text_tools.EIO}"
+        return f"cat: {args[0]}: {text_tools.EIO}"
 
     # ls /etc/sudoers.d — permission denied
     if cmd == "ls" and len(args) == 1 and args[0] in ("/etc/sudoers.d", "/etc/sudoers.d/"):
-        return vfs.snapshot(), "ls: cannot open directory '/etc/sudoers.d': Permission denied"
+        return "ls: cannot open directory '/etc/sudoers.d': Permission denied"
 
     # ls /root — permission denied
     if cmd == "ls" and len(args) == 1 and args[0].rstrip("/") == "/root":
-        return vfs.snapshot(), "ls: cannot open directory '/root/': Permission denied"
+        return "ls: cannot open directory '/root/': Permission denied"
 
     # cd /root — permission denied
     if cmd == "cd" and len(args) == 1 and args[0].rstrip("/") == "/root":
-        return vfs.snapshot(), "-bash: cd: /root/: Permission denied"
+        return "-bash: cd: /root/: Permission denied"
 
     # chmod — changes the stored mode of entries the user owns (any entry for root).
     # Raw tokens, because "-x" is a mode, not an option.
     if cmd == "chmod":
-        return vfs.snapshot(), vfs.do_chmod(shlex.split(cmdline)[1:], username)
+        return vfs.do_chmod(shlex.split(cmdline)[1:], username)
 
     # chown — operation not permitted
     if cmd == "chown":
         target = args[-1] if args else "''"
-        return vfs.snapshot(), f"chown: changing ownership of '{target}': Operation not permitted"
+        return f"chown: changing ownership of '{target}': Operation not permitted"
 
     # passwd — authentication failure
     if cmd == "passwd":
-        return vfs.snapshot(), (
+        return (
             f"Changing password for {username}.\n"
             "Current password: " + PASSWORD_SENTINEL +
             "passwd: Authentication token manipulation error\n"
@@ -4564,106 +4793,51 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
     if cmd == "cd":
         print_out, err = vfs.do_cd(flags, args)
         if err:
-            return vfs.snapshot(), err
-        return vfs.snapshot(), print_out if print_out else ""
+            return err
+        return print_out if print_out else ""
 
     if cmd == "ls":
         output, _ = vfs.do_ls(flags, args)
-        return vfs.snapshot(), output
+        return output
 
     if cmd == "pwd":
         output, _ = vfs.do_pwd()
-        return vfs.snapshot(), output
+        return output
 
     if cmd == "mkdir":
         resp = vfs.do_mkdir(flags, args, username)
-        return vfs.snapshot(), resp if resp else ""
+        return resp if resp else ""
 
     if cmd == "touch":
         resp = vfs.do_touch(flags, args, username)
-        return vfs.snapshot(), resp if resp else ""
+        return resp if resp else ""
 
     if cmd == "rm":
         resp = vfs.do_rm(flags, args)
-        return vfs.snapshot(), resp if resp else ""
+        return resp if resp else ""
 
     if cmd == "cp":
         output, _ = vfs.do_cp(flags, args, username)
-        return vfs.snapshot(), output
+        return output
 
     if cmd == "mv":
         output, _ = vfs.do_mv(flags, args, username)
-        return vfs.snapshot(), output
+        return output
 
     if cmd == "ln":
         output, _ = vfs.do_ln(flags, args)
-        return vfs.snapshot(), output
+        return output
 
     if cmd == "cat":
         content, cat_err = vfs.do_cat(flags, args)
         resp = cat_err if cat_err else (content if content is not None else "")
-        return vfs.snapshot(), resp
+        return resp
 
     if cmd == "echo":
         resp = vfs.do_echo(flags, args, username)
-        return vfs.snapshot(), resp if resp else ""
+        return resp if resp else ""
 
-    if cmd == "find":
-        # Re-parse raw cmdline with shlex to preserve multi-char flags
-        # (parse_command expands -name → -n -a -m -e, breaking find)
-        try:
-            find_tokens = shlex.split(cmdline)
-        except ValueError:
-            return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
-        if not find_tokens or find_tokens[0] != "find":
-            return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
-
-        _UNSUPPORTED_FIND = {
-            "-exec", "-execdir", "-ok", "-delete", "-print0", "-ls",
-            "-perm", "-mtime", "-atime", "-ctime", "-newer", "-size",
-            "-user", "-group", "-uid", "-gid", "-regex", "-iregex",
-            "-follow", "-mount", "-xdev",
-        }
-        if _UNSUPPORTED_FIND.intersection(find_tokens):
-            return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
-
-        path_args = []
-        name_pat = None
-        type_filter = None
-        maxdepth = None
-        i = 1  # skip "find" itself
-        while i < len(find_tokens):
-            tok = find_tokens[i]
-            if tok == "-name" and i + 1 < len(find_tokens):
-                name_pat = find_tokens[i + 1]
-                i += 2
-            elif tok == "-type" and i + 1 < len(find_tokens):
-                type_filter = find_tokens[i + 1]
-                i += 2
-            elif tok == "-maxdepth" and i + 1 < len(find_tokens):
-                try:
-                    maxdepth = int(find_tokens[i + 1])
-                except ValueError:
-                    pass
-                i += 2
-            elif not tok.startswith("-"):
-                path_args.append(tok)
-                i += 1
-            else:
-                i += 1
-
-        if not path_args:
-            path_args = ["."]
-        results = []
-        for path_arg in path_args:
-            resolved = vfs._resolve_path(path_arg)
-            if resolved == "/root" or resolved.startswith("/root/"):
-                results.append("find: '/root': Permission denied")
-                continue
-            if resolved == "/":
-                return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
-            results.append(vfs.cmd_find(path_arg, name_pat, type_filter, maxdepth))
-        return vfs.snapshot(), "\n".join(results)
+    # find: file_tools.find (registered in sys_tools.HANDLERS) answers it above.
 
     # ===== Path execution (/usr/bin/id, ./bot.sh, tmp/x) =====
     # Mirrors bash: a file runs only if the user has its x bit (stored mode,
@@ -4676,17 +4850,17 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
         # root home + sensitive (root-readable-only) files: always denied
         if (_resolved_exec == "/root" or _resolved_exec.startswith("/root/")
                 or _resolved_exec in _PERMISSION_DENIED_FILES):
-            return vfs.snapshot(), f"bash: {exec_path}: Permission denied"
+            return f"bash: {exec_path}: Permission denied"
         parent_dir, file_name, _ = vfs._resolve_file(exec_path)
         if parent_dir is not None and file_name in parent_dir.files:
             if not vfs.can_execute(_resolved_exec, username):
-                return vfs.snapshot(), f"bash: {exec_path}: Permission denied"
+                return f"bash: {exec_path}: Permission denied"
             if not _resolved_exec.startswith(BIN_DIRS):
-                return vfs.snapshot(), ""
+                return ""
         elif vfs._get_dir(_resolved_exec) is not None:
-            return vfs.snapshot(), f"bash: {exec_path}: Is a directory"
+            return f"bash: {exec_path}: Is a directory"
         else:
-            return vfs.snapshot(), f"bash: {exec_path}: No such file or directory"
+            return f"bash: {exec_path}: No such file or directory"
 
     # ===== Phase 4: Unknown-executable handler =====
     # If the base command is absent from the persona, or is in no deterministic
@@ -4702,7 +4876,7 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
         else:
             response = f"bash: {_unknown_base}: command not found"
         _log_unknown_command(cmdline, _unknown_base, client_ip, client_port)
-        return vfs.snapshot(), response
+        return response
 
     if _unknown_base and _unknown_base not in _KNOWN_DETERMINISTIC and _unknown_base not in _FALLBACK_BINARIES:
         if _stderr_redirected_to_devnull(cmdline):
@@ -4713,10 +4887,10 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
             response = f"bash: {_unknown_base}: command not found"
         # Phase 5a: append minimal JSONL record for offline audit
         _log_unknown_command(cmdline, _unknown_base, client_ip, client_port)
-        return vfs.snapshot(), response
+        return response
 
     # ===== Deterministic Fallback =====
-    return vfs.snapshot(), _deterministic_fallback(cmdline, client_ip, client_port)
+    return _deterministic_fallback(cmdline, client_ip, client_port)
 
 
 def get_response(cmdline: str, username: str = "user", client_ip: str = "0.0.0.0", client_port: int = 0, *, vfs) -> str:

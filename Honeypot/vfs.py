@@ -118,6 +118,8 @@ class VirtualFileSystem:
         self.oldpwd = ""
         self.history_clear_index = 0
         self.session_history = []
+        self.last_status = 0        # $? of the last command
+        self.shell_vars = {}        # NAME=value assignments made in this session
         # Client terminal width (columns) negotiated via the SSH PTY request;
         # used to lay out bare `ls` output into an aligned grid like real ls.
         # Defaults to 80 when no PTY width is available.

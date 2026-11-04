@@ -30,6 +30,7 @@ class ToolResult:
     out: list = field(default_factory=list)   # stdout lines
     err: list = field(default_factory=list)   # stderr lines
     hang: bool = False                         # waiting on terminal stdin (no file given)
+    status: int = None                         # exit status when output alone does not tell (grep -q)
 
 
 class FileSource:
@@ -374,7 +375,7 @@ def grep(argv: list, stdin, fs: FileSource) -> ToolResult:
                     break
         if opts["q"]:
             if matched_idx:
-                return ToolResult(err=result.err)
+                return ToolResult(err=result.err, status=0)
             continue
         if opts["l"]:
             if matched_idx:
