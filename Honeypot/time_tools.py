@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from sys_tools import R, PERSONA_TZ, handler, usage_err
 
 PASSWORD_SENTINEL = "\x00__PASSWORD__\x00"
-TZ_NAME = "Africa/Cairo"  # [verify] the persona only shows "EET, +0200"; see PERSONA_ISSUES.md
+TZ_NAME = "Africa/Cairo"  # the instance's zone (Malak, 2026-11-04)
 _DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 _MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
            "September", "October", "November", "December"]
