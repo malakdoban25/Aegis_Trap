@@ -1,0 +1,76 @@
+# Phase 3 — issues found while integrating the dataset commands
+
+Written 2026-11-04, after commit `7933222` (branch `deterministic-commands`).
+Nothing in sections 1–3 has been changed in code. Each item says what is
+wrong, why, and what a fix would touch. Decide per item; nothing here is
+urgent for the lab demo except where marked **High**.
+
+Labels: **High** = an attacker notices quickly or the data an analyst sees is
+wrong; **Medium** = noticeable on a closer look; **Low** = cosmetic.
+
+## 1. Bugs in commands that existed before Phase 3
+
+| # | Issue | Why it is wrong | Fix would touch |
+|---|---|---|---|
+| 1.1 | **High.** `touch`, `mkdir`, `rm`, `cp`, `mv` and `echo > file` never check write permission. As `ubuntu`, `rm /etc/passwd`, `touch /etc/evil`, `mkdir /usr/x`, `cp x /bin/x` and `echo hi > /etc/test` all succeed. | A normal user cannot write in `/etc`, `/usr`, `/bin`; real output is `Permission denied`. Deleting `/etc/passwd` and still being logged in is an obvious tell, and later commands show a damaged system. | `vfs.py` (`do_touch`, `do_mkdir`, `do_rm`, `do_cp`, `do_mv`, `do_echo`). The new `sys_tools.can_write()` already implements the rule. |
+| 1.2 | **High.** Redirections are not understood by the old commands: `ls /x >/dev/null 2>&1` treats `>/dev/null` and `2>&1` as file names (`ls: cannot access '2>&1'`). Same for `cat`, `echo` (except `>`/`>>`), `id`, etc. | `cmd >/dev/null 2>&1` is in most attacker one-liners. Real bash consumes the redirections before the command runs. | `state_manager._run_single`: strip redirections once, before dispatch, and apply them to the output (the new `sys_tools.split_redirects` / `render` do this for the new handlers). |
+| 1.3 | **Medium.** `history \| tail -3` prints the whole history. | `_handle_history` only understands `\| grep`; other filters are ignored. | `state_manager._handle_history`: return the numbered list and let the normal pipeline apply the filter. |
+| 1.4 | **Medium.** `date +%Z`, `date -u +%s` style arguments not in the table → `bash: date: command not found`; `timedatectl` → `command not found` although `/usr/bin/timedatectl` exists in the VFS. | `date` is only answered for exact table entries. | `state_manager` date handling; add a generic `date` and `timedatectl`. |
+| 1.5 | **Medium.** `ps -e` prints the `ps -ef` table. | Real `ps -e` prints `PID TTY TIME CMD`. Old table entry maps `"ps -e"` to `_fmt_ps_ef`. | `_DYNAMIC_DISPATCH["ps -e"]` (the new `ps` handler already formats `-e` correctly). |
+| 1.6 | **Medium.** `curl -T file ftp://…` and `… \| curl -d @- …` print no progress meter. | Real curl shows the meter on uploads (the capture shows it). | `net_tools.curl` (meter logic only considers downloads). |
+| 1.7 | **Medium.** `curl URL \| head` ignores `head` (curl output is printed whole). | curl answers its own pipelines and drops later stages. | `net_tools.curl` / pipeline routing in `_run_single`. |
+| 1.8 | **Medium.** The old `wget` block (URLs with a scheme, saved to a file) reports a fake 1024-byte download at "3.81 MB/s" and uses ASCII quotes `'x.sh'`. | curl reports the same URL as an empty body, so the two tools disagree; wget 1.21 in a UTF-8 locale prints `‘x.sh’`. | `_get_dynamic_response` wget block. |
+| 1.9 | **Low.** `nc -lvp 4444` prints `Listening on [0.0.0.0] (family 0, port 4444)`. | That is traditional netcat; the persona's nc is OpenBSD netcat 1.218 (see `nc -h` capture), which prints `Listening on 0.0.0.0 4444`. Unverified, check on the instance. | nc listen block in `_get_dynamic_response`. |
+| 1.10 | **Low.** `ls -la` shows `..` as `root root` even when the parent is owned by ubuntu. | `do_ls` uses the seed owner for `..`. | `vfs.do_ls`. |
+| 1.11 | **Low.** `true`, `false`, `:` were "command not found". **Fixed** because `&&`/`\|\|` depend on them. | Bash builtins. | — |
+| 1.12 | **Test.** `test_golden` fails on some days for `ps aux`, `ps -ef`, `ps -e`, `ps aux --forest` (it failed before Phase 3 too). | The boot date prints as `Oct05`; the normaliser only replaces a month name followed by a word boundary, so the month changes the snapshot. | `tools/golden.py` `normalize` (match `\b(Jan|…)(?=\d)`). |
+
+## 2. Persona data that is missing or likely incorrect
+
+| # | Issue | Why it matters | Notes |
+|---|---|---|---|
+| 2.1 | **High.** No file in the VFS has a SUID/SGID bit. `ls -l /usr/bin/sudo` shows `-rwxr-xr-x`; `find / -perm -4000` returns nothing. | `find / -perm -4000 2>/dev/null` is the standard privilege-escalation check; an empty result on Ubuntu is impossible. | Needs the real list from the instance: `find / -perm -4000 -type f 2>/dev/null` and `-perm -2000`. From memory a stock 22.04 has `su sudo passwd chfn chsh gpasswd newgrp mount umount fusermount3`, `ssh-keysign`, `dbus-daemon-launch-helper`, `polkit-agent-helper-1`, `snap-confine` — **unverified, capture it**. Stored modes go in `Directory.file_modes`. |
+| 2.2 | **High.** Only `/root` and `/lost+found` are private. `/tmp/systemd-private-*`, `/tmp/snap-private-tmp`, `/etc/ssl/private`, `/var/spool/cron/crontabs`, `/var/cache/ldconfig`, `/var/lib/polkit-1`, `/etc/polkit-1/localauthority`, `/var/lib/private` etc. are `drwxr-xr-x`. | `find /` as ubuntu should print a "Permission denied" line for each; `ls -l /tmp` shows the systemd-private dirs as world-readable. | Capture `find / -maxdepth 4 -type d ! -perm -o+r 2>/dev/null` (as root) on the instance. |
+| 2.3 | **High.** `/etc/shadow` and `/etc/sudoers` show as `-rw-r--r-- root root 0` in `ls -l`, but `cat` says Permission denied. | Real: `-rw-r----- root shadow` (~1 KB) and `-r--r----- root root`. `ls` and `cat` contradict each other. | Store modes/groups/sizes for the sensitive files. |
+| 2.4 | **Medium.** Every binary is an empty file: `ls -l /usr/bin/ls` → size `0` (capture: `135K Feb  8 2024`), `stat`, `find -size`, `du` agree with 0. | Sizes of 0 for every program are a tell. | Needs a size table (e.g. `ls -l /usr/bin /usr/sbin` from the instance); the VFS could keep a size without content. |
+| 2.5 | **Medium.** `ncat` and `locate` are in `/usr/bin` in the VFS but are in `_ABSENT_BINARIES` (`command not found`). `which ncat` now returns nothing (Phase 3 honours the absent list), but `ls /usr/bin/ncat` still lists it. Also `gcc`, `g++`, `cc`, `make`, `git`, `socat`, `tmux` are in the VFS. | One of the two views is wrong. A stock EC2 22.04 server image does not ship gcc/make (unverified). | Decide per tool; capture `ls /usr/bin` on the instance. |
+| 2.6 | **Medium.** `/proc` has no PID directories (`ls /proc` → one file). | `for pid in $(ls /proc/ \| grep -E '^[0-9]+$') …` (in the dataset) returns nothing; `/proc/1/cmdline` etc. are not readable. | Generate `/proc/<pid>/` entries from the `_PROCS` table. |
+| 2.7 | **Medium.** `aa-status` (persona): `apparmor filesystem is not mounted.` / `apparmor module is loaded.` and `aa-enabled` = `No - disabled at boot`. | Stock EC2 22.04 runs AppArmor. The capture shows `apparmor module is loaded.` + `You do not have enough privilege to read the profile set.` | Check on the instance (`aa-status; aa-enabled`). |
+| 2.8 | **Medium.** The journal shows `systemd-logind[234]`, but PID 234 is `systemd-timesyncd` in `ps`; logind is not in `ps` at all (known gap). | PIDs disagree between tools. | `_fmt_journalctl` / `_PROCS`. |
+| 2.9 | **Medium.** `dmesg` alone/piped to tail now says `dmesg: read kernel buffer failed: Operation not permitted` (as the old root-only table already did), but the old fixed entries `dmesg \| grep -i hypervisor`, `dmesg \| grep -i virtual` return kernel lines. | Ubuntu 22.04 sets `kernel.dmesg_restrict=1`, so the error is right for ubuntu and the fixed entries contradict it. | Remove or gate the old `dmesg \| grep` entries. |
+| 2.10 | **Medium.** Clock: `date`, `ps`, `systemctl`, journal use EET (+02:00) but `/etc/timezone` is empty and file times (`ls -l`, `stat`, `find -mmin`) come from the honeypot host's clock. | On EC2 the host clock is UTC, so `ls -l` times are two hours behind `date`. Phase 3 tools use the EET offset to match `date`. | Decide the persona timezone; fill `/etc/timezone`; make `vfs.create_file` use it. |
+| 2.11 | **Medium.** `sudo -l` → `(ALL : ALL) ALL` and every sudo asks for a password. | On a stock EC2 image `/etc/sudoers.d/90-cloud-init-users` gives `ubuntu ALL=(ALL) NOPASSWD:ALL`; real `sudo -l` shows `NOPASSWD: ALL` and sudo needs no password. Probably deliberate (no root shell); worth recording as a design choice in the thesis. | — |
+| 2.12 | **Low.** Logging in as any name puts that name in `id`, `whoami`, `ps`, but `/etc/passwd` only has `ubuntu` (decided 2026-10-27: home stays `/home/ubuntu`). | `getent passwd $(whoami)` returns nothing for any login other than ubuntu. | Known; listed for completeness. |
+| 2.13 | **Low.** `chage -l ubuntu` uses `Feb 10, 2026` (the VFS seed date) because the persona has no `/etc/shadow` content. | Real value is the instance's first-boot date. | Capture `sudo chage -l ubuntu`. |
+
+## 3. Dataset rows that were not copied, and why
+
+These captures are real, but they came from a different machine or state than
+the persona. Copying them would make commands contradict each other, so the
+persona value was used (your instruction of 2026-11-04).
+
+- **Other machine** (interface `eth0`, MAC `fe80::c3b:7aff:fec1:d452`, gateway `172.31.0.1`, kernel `5.15.0-171-generic`, 4 CPUs / 8 GB, desktop install with `automatic-ubiquity`, logged in on `tty1` running `python3 ./collect.sh`): `ip -6 addr`, `ip -br a`, `ip route show table all`, `sysctl kernel.osrelease`, `uname -a | awk`, `sysctl -a | grep forward` (`eth0` keys), `ps -x`, `ps -aux`, `ps -elf`, `ps faux`, `pstree -u`, `ulimit -a` (8 GB numbers), `w -f/-i/-u`, `df -hh` (125 G disk), `dmesg | tail`, `printenv TERM` (`linux` = console), `LD_LIBRARY_PATH=/tmp id` (only `sudo` group), `getent group adm` (`syslog` only), `getent group lxd`, `lsblk -a` (extra loop devices), `mount -l -t ext4/tmpfs` (sizes), `find / -name '*.pem'` (ruby/twisted packages), `which php`, `which nmap`, `lsof -u root`.
+- **Different resolver**: `nslookup` shows `Server: 172.31.0.2`; the persona's `/etc/resolv.conf` points to `127.0.0.53` (systemd-resolved), which is what nslookup prints there.
+- **User not in `adm`**: every `journalctl` row ends with the `Hint: You are currently not seeing messages…` text; the persona's ubuntu is in `adm`, which hides that hint.
+- **Different files**: `test.txt` existed (empty) during the capture, so `tar -x*f test.txt`, `gzip -d/-l test.txt`, `unzip test.txt`, `stat test.txt`, `file test.txt`, `crontab test.txt` show "corrupt archive" style errors. In the persona `test.txt` does not exist; once it is created, the same errors appear (tested).
+- **Different network**: `192.168.1.1` answered ping (ttl 255) and refused SSH. From the persona's VPC, 192.168.x.x is unrouted, so ping times out and ssh hangs.
+- **Capture artifacts** (commands run without a shell, so pipes and redirections became arguments): `chage -l root | grep …` (usage text), `tar … | curl … --data-binary` (`unrecognized option '--data-binary'`), `grep x ||`, `grep root \<`, `df -h \>\>`, `nproc; curl -O …; perl bot; mv bot /`, `[STDERR]:` prefix in `lsblk -j`, `\r\n` in ssh/scp output.
+- **Random by nature**: `openssl rand`, `openssl passwd -1`, crypt salts, file hashes of `/etc/passwd` (content differs).
+- **Interactive commands captured without a TTY**: `ssh root@localhost` / `scp … root@127.0.0.1:` print `Host key verification failed.` (copied as is). With a TTY real ssh asks `Are you sure you want to continue connecting (yes/no/[fingerprint])?` instead. `crontab -e` (`No modification made`) — with a TTY real crontab opens an editor.
+
+## 4. Limits of the Phase 3 implementation
+
+- **Network is simulated, nothing leaves the box.** DNS answers are stable fake addresses (same formula curl already used), except `example.com` and `google.com`, which use the captured real records. Real DNS lookups are possible and low-risk but would change hard rule 5; open decision for you. Every ping/dig/nslookup/host/ssh/scp/nc target is logged through `_log_net_request` into `logs/download_requests.log` (the file name now covers more than downloads).
+- **ping** prints all replies at once (no one-per-second pacing). Without `-c` it prints 5 replies and waits for Ctrl+C; the statistics block is not printed on Ctrl+C.
+- **ssh/scp** to unrouted or public hosts wait until Ctrl+C (real: "Connection timed out" after about 2 minutes). With `-o ConnectTimeout=N` they fail immediately.
+- **Archives** are real VFS files with a tagged container inside, not real tar/gzip/zip bytes. They work within a session (create, list, extract, move, `file`). A real archive uploaded by SFTP cannot be listed or extracted (`not in gzip format`).
+- **Interpreters never run attacker code.** `python3 -c` / `perl -e` answer common one-liners: printing a literal, hashing a literal, `crypt`, `os.setuid(0)`, `pty.spawn`. Reverse-shell one-liners (socket/connect) are logged with the callback IP and port, then hang. Anything else prints nothing. Script files (`bash x.sh`, `python3 x.py`) "run" with no output, the same policy as `./x.sh`.
+- **awk and sed are subsets** (the common one-liner features); anything outside them gets gawk's/sed's syntax-error message.
+- **Exit status** of old commands is guessed from their output (`_guess_status`): errors → 1, "command not found" → 127, grep with no match → 1. Some real values differ (e.g. `ls` on a missing file returns 2, we return 1).
+- **crontab** is kept for the session only; it is logged as an event when installed.
+- **6 dataset rows still reach the fallback:** `lsof -i … | head`, `lsof -u root … | head`, `apt rdepends git` (the capture is cut off), `grep root \<`, `df -h \>\>` (both capture artifacts), `timeout 3 netstat -c` (continuous netstat not modelled).
+- **`[verify]` strings:** 68 messages in the new modules follow the tools' source or format but were not in the capture (counts per file: sys_info 14, user_tools 17, net_cmds 16, archive_tools 13, others 8). Checking them on the instance would make them `[real]`.
+
+## 5. Not verified in this pass
+
+- The SSH layer tests (12) were skipped: `paramiko` and `fastapi` are not installed in this Python, and no venv exists. `ssh_server.py` was not changed; the new commands only use the existing HANG/PASSWORD/EXIT sentinels. A manual `ssh -p 2222` session is still worth doing before the next lab run.

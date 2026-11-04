@@ -55,6 +55,8 @@ What the dataset is: 986 `{instruction, input, output}` rows. The `instruction` 
 
 Measured today (script: `coverage.py`, to move into `tools/`): **922 of 986 inputs (93.5%) end in the deterministic fallback** (usually empty output). Only 33 outputs match the dataset exactly. Top missing families: `curl` (80), `find` (32), `tcpdump` (30), `systemctl` (28), `netstat` (26), `kill` (25), `df` (23), `awk` (22), `tar` (22), `du` (20), `ss`, `journalctl`, `ping`, `unzip`, `nslookup`, `scp`, `ip`, `zip`, `service`, `pkill`, `dig`, `xargs`.
 
+Status 2026-11-04 (commit `7933222`): every family in the trimmed 395-row dataset has a handler; rows reaching the fallback fell from 394 to 6. Framework: `Honeypot/sys_tools.py` (redirections, pipes, exit status, `$(...)`, `for` loops). Open items, persona gaps and old-command bugs found on the way: `PERSONA_ISSUES.md`.
+
 Method:
 1. Group inputs by base command; rank by frequency × attacker value (download, recon, persistence, privilege-escalation commands first).
 2. No re-capture (Malak, 2026-10-31): implement each family from the existing dataset outputs.
