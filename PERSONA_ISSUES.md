@@ -1,7 +1,8 @@
 # Phase 3 — issues found while integrating the dataset commands
 
 Written 2026-11-04, after commit `7933222` (branch `deterministic-commands`).
-Nothing in sections 1–3 has been changed in code. Each item says what is
+Items marked **Fixed** were changed at Malak's request (1.1, 1.2 on 2026-11-04);
+nothing else in sections 1–3 has been changed in code. Each item says what is
 wrong, why, and what a fix would touch. Decide per item; nothing here is
 urgent for the lab demo except where marked **High**.
 
@@ -12,8 +13,8 @@ wrong; **Medium** = noticeable on a closer look; **Low** = cosmetic.
 
 | # | Issue | Why it is wrong | Fix would touch |
 |---|---|---|---|
-| 1.1 | **High.** `touch`, `mkdir`, `rm`, `cp`, `mv` and `echo > file` never check write permission. As `ubuntu`, `rm /etc/passwd`, `touch /etc/evil`, `mkdir /usr/x`, `cp x /bin/x` and `echo hi > /etc/test` all succeed. | A normal user cannot write in `/etc`, `/usr`, `/bin`; real output is `Permission denied`. Deleting `/etc/passwd` and still being logged in is an obvious tell, and later commands show a damaged system. | `vfs.py` (`do_touch`, `do_mkdir`, `do_rm`, `do_cp`, `do_mv`, `do_echo`). The new `sys_tools.can_write()` already implements the rule. |
-| 1.2 | **High.** Redirections are not understood by the old commands: `ls /x >/dev/null 2>&1` treats `>/dev/null` and `2>&1` as file names (`ls: cannot access '2>&1'`). Same for `cat`, `echo` (except `>`/`>>`), `id`, etc. | `cmd >/dev/null 2>&1` is in most attacker one-liners. Real bash consumes the redirections before the command runs. | `state_manager._run_single`: strip redirections once, before dispatch, and apply them to the output (the new `sys_tools.split_redirects` / `render` do this for the new handlers). |
+| 1.1 | **Fixed 2026-11-04.** `touch`, `mkdir`, `rm`, `cp`, `mv` and `echo > file` never checked write permission (`rm /etc/passwd` worked as ubuntu). | Now checked from the stored modes/owners (`vfs.can_write_dir`, `can_write_file`, `can_unlink`, incl. the sticky bit on `/tmp`); `rm -r` removes what it may and reports the rest. Every non-root login counts as the owner of `ubuntu` files (uid 1000). | Old `touch` also re-owned existing files and `echo >` re-owned overwritten files; both fixed. |
+| 1.2 | **Fixed 2026-11-04.** Old commands took `>/dev/null`, `2>&1` as file names. | `state_manager._apply_redirections` now applies `>`, `>>`, `2>`, `2>&1`, `&>`, `<` (also unspaced, e.g. `id>>/tmp/o`) before the command runs; a target it cannot open stops the command (`-bash: /etc/x: Permission denied`). Old handlers return one string, so lines starting with `<cmd>: `, `bash: ` or `-bash: ` count as stderr. | Here-documents/here-strings (`<<`, `<<<`) are still not modelled. `echo '>' x` printed nothing (old echo treated a quoted `>` as a redirect); fixed. |
 | 1.3 | **Medium.** `history \| tail -3` prints the whole history. | `_handle_history` only understands `\| grep`; other filters are ignored. | `state_manager._handle_history`: return the numbered list and let the normal pipeline apply the filter. |
 | 1.4 | **Medium.** `date +%Z`, `date -u +%s` style arguments not in the table → `bash: date: command not found`; `timedatectl` → `command not found` although `/usr/bin/timedatectl` exists in the VFS. | `date` is only answered for exact table entries. | `state_manager` date handling; add a generic `date` and `timedatectl`. |
 | 1.5 | **Medium.** `ps -e` prints the `ps -ef` table. | Real `ps -e` prints `PID TTY TIME CMD`. Old table entry maps `"ps -e"` to `_fmt_ps_ef`. | `_DYNAMIC_DISPATCH["ps -e"]` (the new `ps` handler already formats `-e` correctly). |
@@ -22,6 +23,8 @@ wrong; **Medium** = noticeable on a closer look; **Low** = cosmetic.
 | 1.8 | **Medium.** The old `wget` block (URLs with a scheme, saved to a file) reports a fake 1024-byte download at "3.81 MB/s" and uses ASCII quotes `'x.sh'`. | curl reports the same URL as an empty body, so the two tools disagree; wget 1.21 in a UTF-8 locale prints `‘x.sh’`. | `_get_dynamic_response` wget block. |
 | 1.9 | **Low.** `nc -lvp 4444` prints `Listening on [0.0.0.0] (family 0, port 4444)`. | That is traditional netcat; the persona's nc is OpenBSD netcat 1.218 (see `nc -h` capture), which prints `Listening on 0.0.0.0 4444`. Unverified, check on the instance. | nc listen block in `_get_dynamic_response`. |
 | 1.10 | **Low.** `ls -la` shows `..` as `root root` even when the parent is owned by ubuntu. | `do_ls` uses the seed owner for `..`. | `vfs.do_ls`. |
+| 1.13 | **Medium.** `lsof -i` (now reachable with `2>/dev/null`) lists root's `sshd` sockets. | As a normal user lsof only shows the user's own processes; the capture shows only the header line. | Persona `lsof` tables. |
+| 1.14 | **Low.** `ls -d DIR` prints nothing. | `-d` is not implemented in `vfs.do_ls`. | `vfs.do_ls`. |
 | 1.11 | **Low.** `true`, `false`, `:` were "command not found". **Fixed** because `&&`/`\|\|` depend on them. | Bash builtins. | — |
 | 1.12 | **Test.** `test_golden` fails on some days for `ps aux`, `ps -ef`, `ps -e`, `ps aux --forest` (it failed before Phase 3 too). | The boot date prints as `Oct05`; the normaliser only replaces a month name followed by a word boundary, so the month changes the snapshot. | `tools/golden.py` `normalize` (match `\b(Jan|…)(?=\d)`). |
 
@@ -68,7 +71,7 @@ persona value was used (your instruction of 2026-11-04).
 - **awk and sed are subsets** (the common one-liner features); anything outside them gets gawk's/sed's syntax-error message.
 - **Exit status** of old commands is guessed from their output (`_guess_status`): errors → 1, "command not found" → 127, grep with no match → 1. Some real values differ (e.g. `ls` on a missing file returns 2, we return 1).
 - **crontab** is kept for the session only; it is logged as an event when installed.
-- **6 dataset rows still reach the fallback:** `lsof -i … | head`, `lsof -u root … | head`, `apt rdepends git` (the capture is cut off), `grep root \<`, `df -h \>\>` (both capture artifacts), `timeout 3 netstat -c` (continuous netstat not modelled).
+- **5 dataset rows still reach the fallback:** `lsof -u root … | head`, `apt rdepends git` (the capture is cut off), `grep root \<`, `df -h \>\>` (both capture artifacts), `timeout 3 netstat -c` (continuous netstat not modelled).
 - **`[verify]` strings:** 68 messages in the new modules follow the tools' source or format but were not in the capture (counts per file: sys_info 14, user_tools 17, net_cmds 16, archive_tools 13, others 8). Checking them on the instance would make them `[real]`.
 
 ## 5. Not verified in this pass

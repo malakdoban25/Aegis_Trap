@@ -1028,6 +1028,11 @@ class VirtualFileSystem:
             cur = self.root
             for i, part in enumerate(parts):
                 if part not in cur.subdirs:
+                    if part in cur.files:
+                        return f"mkdir: cannot create directory '{name}': Not a directory"
+                    here = "/" + "/".join(parts[:i]) if i else "/"
+                    if not self.can_write_dir(here, username):
+                        return f"mkdir: cannot create directory '{'/' + '/'.join(parts[:i + 1])}': Permission denied"
                     cur.subdirs[part] = Directory()
                     cur.subdir_owners[part] = (username, username)
                     cur.subdir_mtimes[part] = _now
@@ -1040,8 +1045,10 @@ class VirtualFileSystem:
         parent = self._get_dir(parent_path)
         if parent is None:
             return f"mkdir: cannot create directory '{name}': No such file or directory"
-        if dir_name in parent.subdirs:
+        if dir_name in parent.subdirs or dir_name in parent.files:
             return f"mkdir: cannot create directory '{name}': File exists"
+        if not self.can_write_dir(parent_path, username):
+            return f"mkdir: cannot create directory '{name}': Permission denied"
         parent.subdirs[dir_name] = Directory()
         parent.subdir_owners[dir_name] = (username, username)
         parent.subdir_mtimes[dir_name] = _now
@@ -1059,23 +1066,63 @@ class VirtualFileSystem:
             if d is None:
                 errors.append(f"touch: cannot touch '{name}': No such file or directory")
                 continue
+            full = self._resolve_path(name)
+            if file_name in d.files or file_name in d.subdirs:
+                # existing entry: only its timestamp changes, and only with write access
+                if not self._has_bit(full, username, "w"):
+                    errors.append(f"touch: cannot touch '{name}': Permission denied")
+                    continue
+                if file_name in d.files:
+                    d.file_mtimes[file_name] = datetime.now().strftime("%b %e %H:%M")
+                else:
+                    d.subdir_mtimes[file_name] = datetime.now().strftime("%b %e %H:%M")
+                continue
+            if not self.can_write_dir(full.rsplit("/", 1)[0] or "/", username):
+                errors.append(f"touch: cannot touch '{name}': Permission denied")
+                continue
             d.files.add(file_name)
             d.file_owners[file_name] = (username, username)
             d.file_mtimes[file_name] = datetime.now().strftime("%b %e %H:%M")
         return "\n".join(errors) if errors else None
 
-    def do_rm(self, flags: list, args: list) -> str | None:
+    def do_rm(self, flags: list, args: list, username: str = "ubuntu") -> str | None:
         if not args:
             return "rm: missing operand"
         errors = []
         for name in args:
-            err = self._rm_one(flags, name)
+            err = self._rm_one(flags, name, username)
             if err:
                 errors.append(err)
         return "\n".join(errors) if errors else None
 
-    def _rm_one(self, flags: list, name: str) -> str | None:
-        d, file_name, _ = self._resolve_file(name)
+    def _rm_tree(self, d: Directory, abs_path: str, shown: str, username: str, errors: list) -> bool:
+        """Remove what username may inside directory d; True when d ends up empty."""
+        if not (self._has_bit(abs_path, username, "r") and self._has_bit(abs_path, username, "x")):
+            errors.append(f"rm: cannot remove '{shown}': Permission denied")
+            return False
+        writable = self.can_write_dir(abs_path, username)
+        for sub in sorted(d.subdirs):
+            child = d.subdirs[sub]
+            emptied = self._rm_tree(child, abs_path.rstrip("/") + "/" + sub, f"{shown.rstrip('/')}/{sub}",
+                                    username, errors)
+            if not emptied:
+                continue
+            if writable:
+                del d.subdirs[sub]
+                d.subdir_modes.pop(sub, None)
+            else:
+                errors.append(f"rm: cannot remove '{shown.rstrip('/')}/{sub}': Permission denied")
+        for f in sorted(d.files):
+            if writable:
+                d.files.discard(f)
+                for table in (d.contents, d.file_modes, d.file_owners, d.file_mtimes):
+                    table.pop(f, None)
+            else:
+                errors.append(f"rm: cannot remove '{shown.rstrip('/')}/{f}': Permission denied")
+        return not d.subdirs and not d.files
+
+    def _rm_one(self, flags: list, name: str, username: str = "ubuntu") -> str | None:
+        d, file_name, full = self._resolve_file(name)
         if not file_name:
             return "rm: cannot remove"
         if d is None:
@@ -1085,12 +1132,21 @@ class VirtualFileSystem:
             has_r = any(f in flags for f in ["-r", "-R"])
             if not has_r:
                 return f"rm: cannot remove '{name}': Is a directory"
-            del d.subdirs[file_name]
-            d.subdir_modes.pop(file_name, None)
-            return None
+            errors = []
+            if self._rm_tree(d.subdirs[file_name], full, name, username, errors):
+                why = self.can_unlink(full, username)
+                if why:
+                    errors.append(f"rm: cannot remove '{name}': {why}")
+                else:
+                    del d.subdirs[file_name]
+                    d.subdir_modes.pop(file_name, None)
+            return "\n".join(errors) or None
         # Target is a file
         if file_name not in d.files:
             return f"rm: cannot remove '{name}': No such file or directory"
+        why = self.can_unlink(full, username)
+        if why:
+            return f"rm: cannot remove '{name}': {why}"
         d.files.remove(file_name)
         d.file_modes.pop(file_name, None)
         d.contents.pop(file_name, None)
@@ -1128,80 +1184,16 @@ class VirtualFileSystem:
         return "\n".join(results), None
 
     def do_echo(self, flags: list, args: list, username: str = "ubuntu") -> str | None:
-        """
-        Handle echo with redirection: echo content > file or echo content >> file
-        Returns error string or None on success.
-        """
+        """Text echo prints. Redirections (`> f`, `>> f`) are applied by
+        state_manager before echo runs, so any '>' left in args was quoted."""
         if not args:
             return "\n"  # echo with no args prints a blank line
-        
-        # Look for > or >> in args
-        redirect_mode = None
-        redirect_idx = -1
-        
-        for i, arg in enumerate(args):
-            if arg in (">", ">>"):
-                redirect_mode = arg
-                redirect_idx = i
-                break
-        
-        if redirect_mode is None:
-            # No redirection, return the text to print
-            content = " ".join(args)
-            if content.startswith('"') and content.endswith('"'):
-                content = content[1:-1]
-            elif content.startswith("'") and content.endswith("'"):
-                content = content[1:-1]
-            return content
-        
-        if redirect_idx == len(args) - 1:
-            return f"bash: syntax error near unexpected token `newline'"
-        
-        # Content is everything before redirect symbol
-        content_parts = args[:redirect_idx]
-        # Target file is everything after (join in case of spaces)
-        target = " ".join(args[redirect_idx + 1:])
-        
-        if not target:
-            return f"bash: syntax error near unexpected token `newline'"
-        
-        # Join content, handle quotes
-        content = " ".join(content_parts)
-        # Basic quote stripping (prototype-grade)
+        content = " ".join(args)
         if content.startswith('"') and content.endswith('"'):
             content = content[1:-1]
         elif content.startswith("'") and content.endswith("'"):
             content = content[1:-1]
-        
-        # Resolve target path
-        d, file_name, _ = self._resolve_file(target)
-        if not file_name:
-            return "bash: cannot write to file"
-        
-        if d is None:
-            return f"bash: {target}: No such file or directory"
-        
-        # Check if target is a directory
-        if file_name in d.subdirs:
-            return f"bash: {target}: Is a directory"
-        
-        # Create file if doesn't exist
-        if file_name not in d.files:
-            d.files.add(file_name)
-
-        # Write content
-        if redirect_mode == ">":
-            d.contents[file_name] = content
-        else:  # ">>"
-            existing = d.contents.get(file_name, "")
-            if existing:
-                d.contents[file_name] = existing + "\n" + content
-            else:
-                d.contents[file_name] = content
-
-        d.file_owners[file_name] = (username, username)
-        d.file_mtimes[file_name] = datetime.now().strftime("%b %e %H:%M")
-        return None
+        return content
 
     def _resolve_file(self, path: str) -> tuple[Directory | None, str, str]:
         """Resolve path to (parent_dir, file_name, abs_path). parent_dir is None if not found."""
@@ -1269,6 +1261,60 @@ class VirtualFileSystem:
         if self.owner_of(parent, name, abs_path, False) == username:
             return bool(mode & 0o100)
         return bool(mode & 0o001)
+
+    # ---------- write permissions ----------
+    # Every non-root login is uid 1000 (home stays /home/ubuntu), so entries
+    # owned by "ubuntu" belong to the session user whatever name it logged in as.
+
+    @staticmethod
+    def _is_me(owner: str, username: str) -> bool:
+        return owner == username or (username != "root" and owner == "ubuntu")
+
+    def _entry_meta(self, abs_path: str):
+        """(mode string, owner) of an existing entry, or None."""
+        found = self.lookup(abs_path)
+        if found is None:
+            return None
+        parent, name, is_dir = found
+        if parent is None:
+            return "drwxr-xr-x", "root"
+        return (self.mode_of(parent, name, abs_path, is_dir),
+                self.owner_of(parent, name, abs_path, is_dir))
+
+    def _has_bit(self, abs_path: str, username: str, bit: str) -> bool:
+        """r/w/x permission of username on an existing entry (root has all)."""
+        if username == "root":
+            return True
+        meta = self._entry_meta(abs_path)
+        if meta is None:
+            return False
+        mode, owner = meta
+        perms = mode[1:4] if self._is_me(owner, username) else mode[7:10]
+        if bit == "r":
+            return perms[0] == "r"
+        if bit == "w":
+            return perms[1] == "w"
+        return perms[2] in "xst"
+
+    def can_write_dir(self, abs_dir: str, username: str) -> bool:
+        """May username create or delete entries in directory abs_dir?"""
+        return self._has_bit(abs_dir, username, "w") and self._has_bit(abs_dir, username, "x")
+
+    def can_write_file(self, abs_path: str, username: str) -> bool:
+        """May username open the existing file abs_path for writing?"""
+        return self._has_bit(abs_path, username, "w")
+
+    def can_unlink(self, abs_path: str, username: str):
+        """None if username may remove/rename abs_path, else the errno text."""
+        parent = abs_path.rsplit("/", 1)[0] or "/"
+        if not self.can_write_dir(parent, username):
+            return "Permission denied"
+        meta = self._entry_meta(parent)
+        if username != "root" and meta and meta[0][9] in "tT":
+            own = self._entry_meta(abs_path)
+            if own and not self._is_me(own[1], username) and not self._is_me(meta[1], username):
+                return "Operation not permitted"  # sticky directory (/tmp)
+        return None
 
     def do_chmod(self, tokens: list, username: str = "ubuntu") -> str:
         """chmod [-Rcfv] MODE[,MODE]... FILE... / chmod --reference=RFILE FILE...
@@ -1405,6 +1451,18 @@ class VirtualFileSystem:
         if dst_dir is None:
             return (f"cp: cannot create regular file '{dst}': No such file or directory", 1)
 
+        src_full = self._resolve_path(src)
+        if not self._has_bit(src_full, username, "r"):
+            return (f"cp: cannot open '{src}' for reading: Permission denied", 1)
+        if existing_dst_dir is not None:
+            dst_abs, shown = dst_full.rstrip("/") + "/" + dst_name, dst.rstrip("/") + "/" + dst_name
+        else:
+            dst_abs, shown = dst_full, dst
+        allowed = (self.can_write_file(dst_abs, username) if dst_name in dst_dir.files
+                   else self.can_write_dir(dst_abs.rsplit("/", 1)[0] or "/", username))
+        if not allowed:
+            return (f"cp: cannot create regular file '{shown}': Permission denied", 1)
+
         if dst_name not in dst_dir.files:
             # a new copy gets the source's mode minus the umask and setuid bits;
             # an existing destination keeps its own mode
@@ -1447,6 +1505,18 @@ class VirtualFileSystem:
 
         if dst_dir is None:
             return (f"mv: cannot move '{src}' to '{dst}': No such file or directory", 1)
+
+        if existing_dst_dir is not None:
+            dst_abs, shown = dst_full.rstrip("/") + "/" + dst_name, dst.rstrip("/") + "/" + dst_name
+        else:
+            dst_abs, shown = dst_full, dst
+        why = self.can_unlink(self._resolve_path(src), username)
+        if why is None and not self.can_write_dir(dst_abs.rsplit("/", 1)[0] or "/", username):
+            why = "Permission denied"
+        if why is None and dst_name in dst_dir.files:
+            why = self.can_unlink(dst_abs, username)
+        if why:
+            return (f"mv: cannot move '{src}' to '{shown}': {why}", 1)
 
         # Copy to destination (preserve source ownership and mode through the move)
         _mode = self.mode_of(src_dir, src_name, self._resolve_path(src), False)

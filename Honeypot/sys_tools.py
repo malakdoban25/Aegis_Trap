@@ -96,19 +96,13 @@ def _under(path: str, roots) -> bool:
 
 def can_write(ctx, path: str) -> bool:
     """May the session user create or overwrite `path`?"""
-    if ctx.is_root:
-        return True
     vfs = ctx.vfs
     full = abspath(ctx, path)
     found = vfs.lookup(full)
     if found is not None and not found[2]:
-        parent, name, _ = found
-        mode = vfs.mode_of(parent, name, full, False)
-        if mode[8] == "w":
-            return True
-        return mode[2] == "w" and vfs.owner_of(parent, name, full, False) == ctx.username
+        return vfs.can_write_file(full, ctx.username)
     parent_path = full.rsplit("/", 1)[0] or "/"
-    return _under(parent_path, _SHARED_DIRS + ("/home/ubuntu",))
+    return vfs.can_write_dir(parent_path, ctx.username)
 
 
 def write_file(ctx, path: str, content: str, append: bool = False):

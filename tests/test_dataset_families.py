@@ -49,6 +49,55 @@ class Shell(Base):
         self.assertEqual(self.run_cmd("for i in a b c; do echo $i; done | tail -1"), "c")
 
 
+class WritePermissions(Base):
+    """Old VFS commands refuse to write where uid 1000 cannot (issue 1.1)."""
+
+    def test_system_dirs_are_read_only(self):
+        self.assertEqual(self.run_cmd("touch /etc/evil"), "touch: cannot touch '/etc/evil': Permission denied")
+        self.assertEqual(self.run_cmd("mkdir /usr/x"), "mkdir: cannot create directory '/usr/x': Permission denied")
+        self.assertEqual(self.run_cmd("rm /etc/passwd"), "rm: cannot remove '/etc/passwd': Permission denied")
+        self.assertEqual(self.run_cmd("cp /etc/hostname /bin/x"),
+                         "cp: cannot create regular file '/bin/x': Permission denied")
+        self.assertEqual(self.run_cmd("mv /etc/hostname /tmp/"),
+                         "mv: cannot move '/etc/hostname' to '/tmp/hostname': Permission denied")
+        self.assertIn("root:x:0:0", self.run_cmd("cat /etc/passwd"))
+
+    def test_home_and_tmp_stay_writable(self):
+        self.run_cmd("mkdir -p /tmp/a/b; touch ~/f; cp /etc/hostname /tmp/h; mv /tmp/h /tmp/h2")
+        self.assertEqual(self.run_cmd("ls /tmp/a ~/f /tmp/h2"), "/home/ubuntu/f  /tmp/h2\n/tmp/a:\nb")
+        self.assertEqual(self.run_cmd("rm -r /tmp/a; ls /tmp/a 2>/dev/null; echo $?"), "1")
+
+    def test_sticky_tmp(self):
+        # /tmp/.X11-unix belongs to root; /tmp is sticky, so it cannot be removed
+        self.assertEqual(self.run_cmd("rm -r /tmp/.X11-unix"),
+                         "rm: cannot remove '/tmp/.X11-unix': Operation not permitted")
+
+
+class Redirections(Base):
+    """Old commands honour >, >>, 2>, 2>&1, &> and < (issue 1.2)."""
+
+    def test_stdout_and_stderr(self):
+        self.assertEqual(self.run_cmd("ls /nope >/dev/null 2>&1 && echo yes || echo no"), "no")
+        self.assertEqual(self.run_cmd("ls /nope 2>/dev/null"), "")
+        self.run_cmd("id > /tmp/id; whoami >> /tmp/id")
+        self.assertEqual(self.run_cmd("cat /tmp/id").split("\n")[1], "ubuntu")
+        self.run_cmd("cat /etc/shadow 2>/tmp/err")
+        self.assertEqual(self.run_cmd("cat /tmp/err"), "cat: /etc/shadow: Permission denied")
+
+    def test_target_errors_skip_the_command(self):
+        self.assertEqual(self.run_cmd("echo hi > /etc/test"), "-bash: /etc/test: Permission denied")
+        self.assertEqual(self.run_cmd("ls > /tmp"), "-bash: /tmp: Is a directory")
+        self.assertEqual(self.run_cmd("cat < /nope"), "-bash: /nope: No such file or directory")
+
+    def test_quoted_and_unspaced(self):
+        self.assertEqual(self.run_cmd("echo '>' quoted"), "> quoted")
+        self.run_cmd("echo x>/tmp/a")
+        self.assertEqual(self.run_cmd("cat < /tmp/a"), "x")
+
+    def test_fallback_errors_are_stderr(self):
+        self.assertEqual(self.run_cmd("iptables -L 2>/dev/null"), "")
+
+
 class TextFilters(Base):
     def test_awk_on_passwd(self):
         self.assertEqual(self.run_cmd("awk -F: '$3 == 0 {print $1}' /etc/passwd"), "root")  # [real]

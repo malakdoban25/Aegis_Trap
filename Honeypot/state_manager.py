@@ -4427,8 +4427,11 @@ def _run_text_pipeline(cmdline: str, username: str, client_ip: str, client_port:
         if data.endswith(_HANG_SENTINEL):
             return data
         stage_err = []
-        # Error text from the first command goes to stderr, not into the pipe.
-        if data.startswith(("bash: ", first_argv[0] + ": ")):
+        # Error text from the first command goes to stderr, not into the pipe
+        # (unless the stage sends stderr into the pipe with 2>&1).
+        if "2>&1" in stages[0].split():
+            pass
+        elif data.startswith(("bash: ", first_argv[0] + ": ")):
             stage_err, data = [data], ""
         elif first_argv[0] == "ps" and parsed[1][0][0] in ("grep", "egrep", "fgrep"):
             data = _append_grep_process(data, stages[0], parsed[1][0])
@@ -4651,6 +4654,126 @@ def _run_for_loop(cmdline, username, client_ip, client_port, *, vfs):
 
 _ASSIGN_PREFIX = re.compile(r"""^([A-Za-z_]\w*)=('[^']*'|"[^"]*"|[^\s;|&<>'"]*)(\s+|$)""")
 
+# Command families that parse their own redirections (sys_tools handlers and
+# text tools are checked separately).
+_SELF_REDIRECT = {"curl", "wget", "df", "kill", "pgrep", "pkill", "pidof", "netstat", "ss",
+                  "systemctl", "service", "history", "nc", "ncat", "netcat"}
+_DEV_SINKS = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")
+
+
+def _redirect_target_error(path: str, vfs, username: str) -> str | None:
+    """Why bash cannot open `path` for writing (None when it can)."""
+    full = vfs._resolve_path(path)
+    if full in _DEV_SINKS:
+        return None
+    if vfs._get_dir(full) is not None:
+        return "Is a directory"
+    parent = full.rsplit("/", 1)[0] or "/"
+    if vfs._get_dir(parent) is None:
+        return "No such file or directory"
+    found = vfs.lookup(full)
+    ok = vfs.can_write_file(full, username) if found else vfs.can_write_dir(parent, username)
+    return None if ok else "Permission denied"
+
+
+def _apply_redirections(cmdline: str, username: str, client_ip: str, client_port: int, *, vfs, in_chain, ctx):
+    """Run a single command with >, >>, 2>, 2>&1, &> or < applied, like bash.
+
+    Returns the terminal text, or None when the line has no redirection this
+    step handles (pipelines, commands that parse their own, quoted '>' text).
+    Old handlers return stdout and stderr as one string; lines starting with
+    "<cmd>: ", "bash: " or "-bash: " are taken as stderr.
+    """
+    if not any(ch in cmdline for ch in "<>"):
+        return None
+    if text_tools.split_pipeline(cmdline) != [cmdline]:
+        return None
+    toks = []
+    for t in _glob_tokenize(cmdline):
+        # split unquoted words like `x>file` or `id>>/tmp/o` (bash needs no spaces)
+        m = None if t["quoted"] else re.match(r"^(.*?)((?:\d|&)?(?:>>?|<).*)$", t["text"])
+        if m and m.group(1) and not m.group(1).isdigit() and not m.group(1).endswith("&"):
+            toks.append({"raw": shlex.quote(m.group(1)), "text": m.group(1), "quoted": False})
+            toks.append({"raw": m.group(2), "text": m.group(2), "quoted": False})
+        else:
+            toks.append(t)
+    if not toks or any(not t["quoted"] and t["text"].startswith("<<") for t in toks):
+        return None  # here-documents / here-strings are not modelled
+    base = toks[0]["text"].rsplit("/", 1)[-1]
+    if base in sys_tools.HANDLERS or base in text_tools.TOOLS or base in _SELF_REDIRECT:
+        return None
+    kept, red, earlier = [], {"out": None, "err": None, "inp": None, "both": False}, []
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        m = None if t["quoted"] else sys_tools._REDIR.match(t["text"])
+        if not m or i == 0:
+            kept.append(t["raw"])
+            i += 1
+            continue
+        fd, op, dup, target = m.group(1) or "", m.group(2), m.group(3), m.group(4)
+        if dup:
+            if fd == "2" and dup == "&1":
+                red["err"] = "out"
+            i += 1
+            continue
+        if not target:
+            if i + 1 >= len(toks):
+                vfs.last_status, vfs._status_set = 2, True
+                return "-bash: syntax error near unexpected token `newline'"
+            target = toks[i + 1]["text"]
+            i += 1
+        if op == "<":
+            red["inp"] = target
+        elif fd == "&":
+            red["out"], red["both"] = (target, op == ">>"), True
+        elif fd == "2":
+            red["err"] = "null" if target == "/dev/null" else (target, op == ">>")
+        else:
+            if red["out"]:
+                earlier.append(red["out"])  # bash still opens (creates) it
+            red["out"] = (target, op == ">>")
+        i += 1
+    if red == {"out": None, "err": None, "inp": None, "both": False}:
+        return None
+
+    # bash opens the files before running the command; a failure skips it
+    if red["inp"] is not None:
+        content, e = ctx.fs.read(red["inp"])
+        if e:
+            vfs.last_status, vfs._status_set = 1, True
+            return f"-bash: {red['inp']}: {e}"
+        if base == "cat" and len(kept) == 1:
+            kept.append(shlex.quote(red["inp"]))
+    for target in earlier + [red["out"], red["err"] if isinstance(red["err"], tuple) else None]:
+        if target:
+            e = _redirect_target_error(target[0], vfs, username)
+            if e:
+                vfs.last_status, vfs._status_set = 1, True
+                return f"-bash: {target[0]}: {e}"
+    for path, append in earlier:
+        sys_tools.write_file(ctx, path, "", append)
+
+    _s, text = update_state_and_snapshot(" ".join(kept), username, client_ip, client_port, vfs=vfs,
+                                         _record_history=False, _in_chain=in_chain)
+    status = vfs.last_status
+    vfs._status_set = True
+    if any(s in text for s in (_HANG_SENTINEL, PASSWORD_SENTINEL, EXIT_SENTINEL)):
+        return text  # interactive prompts and hangs stay on the terminal
+    err_prefix = (f"{base}: ", "bash: ", "-bash: ", "sudo: ")
+    lines = text.split("\n") if text else []
+    if text in _ROOT_ONLY_ERRORS.values() or text in (_APT_LOCK_ERROR, _APT_UPDATE_ERROR):
+        out_lines, err_lines = [], lines  # fixed fallback replies are all stderr
+    else:
+        out_lines = [ln for ln in lines if not ln.startswith(err_prefix)]
+        err_lines = [ln for ln in lines if ln.startswith(err_prefix)]
+    res = sys_tools.R(out="\n".join(out_lines), err="\n".join(err_lines), status=status)
+    if red["err"] == "out" and not red["out"]:
+        res = sys_tools.R(out=text, status=status)
+    shown = sys_tools.render(ctx, res, red)
+    vfs.last_status = status
+    return shown
+
 
 def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *, vfs, _in_chain: bool) -> str:
     """One command (no ; && ||): returns its terminal text."""
@@ -4684,6 +4807,11 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
     if not cmdline:
         vfs.shell_vars.update(_assigned)
         return ""
+
+    # Redirections for commands that do not handle their own (ls, cat, echo, id, …)
+    _redir = _apply_redirections(cmdline, username, client_ip, client_port, vfs=vfs, in_chain=_in_chain, ctx=ctx)
+    if _redir is not None:
+        return _redir
 
     # Expand unquoted filename globs (e.g. `ls *.py`) against the VFS, like a shell
     cmdline = _expand_globs(cmdline, vfs)
@@ -4813,7 +4941,7 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
         return resp if resp else ""
 
     if cmd == "rm":
-        resp = vfs.do_rm(flags, args)
+        resp = vfs.do_rm(flags, args, username)
         return resp if resp else ""
 
     if cmd == "cp":
