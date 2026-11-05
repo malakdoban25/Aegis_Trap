@@ -94,24 +94,45 @@ def offset(t: datetime, colon: bool = False) -> str:
     return f"{sign}{h:02d}:{m:02d}" if colon else f"{sign}{h:02d}{m:02d}"
 
 
+
+# Dates of the files that come with the image (system files, then /home/ubuntu).
+# Stored with their year so `ls -l` stays right whatever the current date is.
+SEED_SYSTEM = "2026-02-10 04:12"
+SEED_HOME = "2026-03-05 08:47"
+
 # coreutils ls: a time older than six months (half a Gregorian year) or in the
 # future is shown with its year instead of hour:minute.
 _SIX_MONTHS = timedelta(seconds=31556952 // 2)
 
 
-def ls_date(stamp: str) -> str:
-    """Display form of a VFS date. The VFS stores `Mon dd HH:MM` (no year) or
-    `Mon dd  YYYY`; a yearless date is taken as this year, or last year when
-    that would put it more than a day in the future (same rule as find/stat)."""
-    s = " ".join(stamp.split())
+def parse_vfs_date(stamp: str):
+    """A VFS date -> naive persona datetime, or None. Accepts `YYYY-MM-DD HH:MM`
+    (seeds), `Mon dd  YYYY`, and `Mon dd HH:MM` (no year: this year, or last
+    year when that would be more than a day in the future)."""
+    s = " ".join((stamp or "").split())
+    for fmt in ("%Y-%m-%d %H:%M", "%b %d %Y"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            pass
     try:
         t = datetime.strptime(s, "%b %d %H:%M")
     except ValueError:
-        return stamp  # already has a year, or not a date we know
+        return None
     now = naive_now()
     t = t.replace(year=now.year)
     if t > now + timedelta(days=1):
         t = t.replace(year=now.year - 1)
-    if now - _SIX_MONTHS < t <= now + timedelta(minutes=1):
+    return t
+
+
+def ls_date(stamp: str) -> str:
+    """How `ls -l` shows a VFS date: `Mon dd HH:MM` within the last six months,
+    else `Mon dd  YYYY`."""
+    t = parse_vfs_date(stamp)
+    if t is None:
         return stamp
+    now = naive_now()
+    if now - _SIX_MONTHS < t <= now + timedelta(minutes=1):
+        return f"{t:%b} {t.day:2d} {t:%H:%M}"
     return f"{t:%b} {t.day:2d}  {t.year}"

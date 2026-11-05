@@ -1690,7 +1690,7 @@ class VirtualFileSystem:
                     custom = parent_dir.file_owners.get(file_name)
                     if custom:
                         owner, group = custom
-                    _seed = "Mar  5 08:47" if is_user_path else "Feb 10 04:12"
+                    _seed = persona_clock.SEED_HOME if is_user_path else persona_clock.SEED_SYSTEM
                     date_str = parent_dir.file_mtimes.get(file_name, _seed)
                     content = parent_dir.contents.get(file_name, "")
                     size = len(content) if content else 0
@@ -1719,8 +1719,8 @@ class VirtualFileSystem:
         is_user_path = abs_path.startswith("/home")
         owner = "ubuntu" if is_user_path else "root"
         group = "ubuntu" if is_user_path else "root"
-        _seed_date_user = "Mar  5 08:47"
-        _seed_date_root = "Feb 10 04:12"
+        _seed_date_user = persona_clock.SEED_HOME
+        _seed_date_root = persona_clock.SEED_SYSTEM
         _seed_date = _seed_date_user if is_user_path else _seed_date_root
 
         # For "." entry: look up this directory's own metadata via its parent

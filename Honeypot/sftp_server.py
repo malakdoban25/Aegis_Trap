@@ -12,12 +12,12 @@ import hashlib
 import os
 import stat as st
 import time
-from datetime import datetime
 
 import paramiko
 from paramiko import SFTPAttributes, SFTPHandle, SFTPServerInterface
 from paramiko.sftp import SFTP_FAILURE, SFTP_NO_SUCH_FILE, SFTP_OK, SFTP_OP_UNSUPPORTED, SFTP_PERMISSION_DENIED
 
+import persona_clock
 from vfs import str_to_mode
 
 UPLOAD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "uploads")
@@ -28,17 +28,14 @@ _WRITABLE_ROOTS = ("/tmp", "/var/tmp", "/dev/shm")
 _UIDS = {"root": 0, "ubuntu": 1000}
 
 
+def _seed(path: str) -> str:
+    return persona_clock.SEED_HOME if path.startswith("/home") else persona_clock.SEED_SYSTEM
+
+
 def _mtime(text: str | None) -> int:
-    """VFS mtime strings ("Oct 27 16:32" or "Apr 21  2022") -> epoch seconds."""
-    for fmt in ("%b %d %H:%M", "%b %d %Y"):
-        try:
-            dt = datetime.strptime(" ".join((text or "").split()), fmt)
-            if "%Y" not in fmt:
-                dt = dt.replace(year=datetime.now().year)
-            return int(dt.timestamp())
-        except ValueError:
-            continue
-    return int(time.time())
+    """VFS date string -> epoch seconds (now when unknown)."""
+    dt = persona_clock.parse_vfs_date(text) if text else None
+    return int(dt.replace(tzinfo=persona_clock.TZ).timestamp()) if dt else int(time.time())
 
 
 class _ReadHandle(SFTPHandle):
@@ -113,7 +110,10 @@ class HoneypotSFTP(SFTPServerInterface):
         a.st_size = size if size is not None else len((d.contents.get(name, "") if d else "").encode("latin-1", "replace"))
         owner = d.file_owners.get(name, ("root", "root"))[0] if d else self.h.username
         a.st_uid = a.st_gid = self._uid(owner)
-        a.st_atime = a.st_mtime = _mtime(d.file_mtimes.get(name) if d else None)
+        stamp = d.file_mtimes.get(name) if d else None
+        if stamp is None and d is not None and name in d.files:
+            stamp = _seed(path)  # file from the image: same date `ls -l` shows
+        a.st_atime = a.st_mtime = _mtime(stamp)
         return a
 
     def _dir_attr(self, path: str) -> SFTPAttributes:
@@ -125,7 +125,8 @@ class HoneypotSFTP(SFTPServerInterface):
         a.st_size = 4096
         owner = parent.subdir_owners.get(name, ("root", "root"))[0] if parent else "root"
         a.st_uid = a.st_gid = self._uid(owner)
-        a.st_atime = a.st_mtime = _mtime(parent.subdir_mtimes.get(name) if parent else None)
+        stamp = parent.subdir_mtimes.get(name) if parent else None
+        a.st_atime = a.st_mtime = _mtime(stamp or _seed(path))
         return a
 
     def _lookup(self, path: str):

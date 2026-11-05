@@ -65,7 +65,7 @@ def size(e: Entry) -> int:
     return len(e.parent.contents.get(e.name, "").encode("utf-8"))
 
 
-_SEEDS = {True: "Mar  5 08:47", False: "Feb 10 04:12"}
+_SEEDS = {True: persona_clock.SEED_HOME, False: persona_clock.SEED_SYSTEM}
 
 
 def mtime_str(e: Entry) -> str:
@@ -76,20 +76,8 @@ def mtime_str(e: Entry) -> str:
 
 
 def mtime(e: Entry) -> datetime:
-    """The VFS stores `ls -l` dates; turn them back into datetimes."""
-    s = mtime_str(e)
-    now = _NOW()
-    for fmt in ("%b %d %H:%M", "%b %d  %Y", "%b %d %Y"):
-        try:
-            t = datetime.strptime(re.sub(r"\s+", " ", s) if "%Y" not in fmt else s, fmt)
-        except ValueError:
-            continue
-        if "%Y" not in fmt:
-            t = t.replace(year=now.year)
-            if t > now + timedelta(days=1):
-                t = t.replace(year=now.year - 1)
-        return t
-    return now
+    """The VFS stores `ls -l`-style dates; turn them back into datetimes."""
+    return persona_clock.parse_vfs_date(mtime_str(e)) or _NOW()
 
 
 def inode(path: str) -> int:

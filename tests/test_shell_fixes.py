@@ -86,6 +86,17 @@ class LsDates(Base):
         self.assertTrue(pc.ls_date(future.strftime("%b %e %H:%M")).endswith(str(now.year - 1))
                         or future.year != now.year)
 
+    def test_seed_dates_keep_their_year(self):
+        """The image files stay dated 2026 whenever the honeypot runs (e.g. Feb 2027)."""
+        from datetime import datetime
+        from unittest import mock
+        import persona_clock as pc
+        cases = {"2027-02-20 10:00": ("Feb 10  2026", "Mar  5  2026"),
+                 "2026-04-01 10:00": ("Feb 10 04:12", "Mar  5 08:47")}
+        for fake, expected in cases.items():
+            with mock.patch.object(pc, "naive_now", lambda f=fake: datetime.strptime(f, "%Y-%m-%d %H:%M")):
+                self.assertEqual((pc.ls_date(pc.SEED_SYSTEM), pc.ls_date(pc.SEED_HOME)), expected, fake)
+
     def test_ls_and_find_agree_and_new_files_show_time(self):
         ls_date = self.run_cmd("ls -l /etc/passwd").split()[5:8]
         find_date = self.run_cmd("find /etc/passwd -ls").split()[7:10]
