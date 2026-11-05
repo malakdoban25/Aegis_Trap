@@ -17,7 +17,7 @@ try:
     from fastapi.testclient import TestClient
     import app as backend_app
     HAVE_FASTAPI = True
-except ImportError:
+except (ImportError, RuntimeError):   # RuntimeError: starlette's test client needs httpx2
     HAVE_FASTAPI = False
 
 SID = "10_0_0_5_2026-10-28_10-00-00_abcd1234"

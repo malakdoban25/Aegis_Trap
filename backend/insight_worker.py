@@ -1,0 +1,139 @@
+"""
+Background insight worker (Phase 5.2).
+
+Picks up stored commands that have no insight yet, one at a time, in the order
+they were stored (rowid): live `command` events and commands that only arrived
+with `session_end`. For each it writes one record into commands.insight:
+
+    {"status": "pending" | "ok" | "fallback", "model": MODEL_ID or null,
+     "intent": ..., "effect": ..., "stage": ..., "danger": ...,   (null while pending)
+     "tactic_id": "TA0002" or null, "iocs": [...]}
+
+and calls publish(event) with an `insight` event for the dashboard.
+
+/events never waits for it: the endpoint only stores the command and calls
+notify(). The model call runs outside the database lock. A crash on one
+command is logged, that command gets a fallback record, and the worker moves on.
+"""
+
+import logging
+import threading
+
+import db
+import insight_model
+import insight_schema
+import iocs
+
+log = logging.getLogger("aegis.insight")
+POLL_SECONDS = 5.0        # also picks up rows written by tools/rebuild_db.py
+BATCH = 50
+
+
+def normalize(command):
+    """Cache key: whitespace runs collapsed, nothing else changed."""
+    return " ".join(command.split()) if isinstance(command, str) else ""
+
+
+def _model_fields(command, model_id, predict, conn):
+    """(status, 4 fields or None). Cached per model and normalized command."""
+    if model_id is None:
+        return "pending", None
+    key = normalize(command)
+    cached = db.cache_get(conn, model_id, key)
+    if cached is not None:
+        return cached["status"], cached["fields"]
+    try:
+        fields = insight_schema.validate(predict(command))
+    except Exception:
+        log.exception("model failed")
+        fields = None
+    status = "ok" if fields else "fallback"
+    fields = fields or dict(insight_schema.FALLBACK)
+    db.cache_put(conn, model_id, key, {"status": status, "fields": fields})
+    return status, fields
+
+
+def build_record(command, conn, model_id=None, predict=None):
+    status, fields = _model_fields(command, model_id, predict, conn)
+    record = {"status": status, "model": model_id}
+    for key in insight_schema.KEYS:
+        record[key] = fields[key] if fields else None
+    record["tactic_id"] = insight_schema.tactic_id(record["stage"]) if status == "ok" else None
+    record["iocs"] = iocs.extract(command)
+    return record
+
+
+def _error_record(model_id):
+    record = {"status": "fallback", "model": model_id}
+    record.update(insight_schema.FALLBACK)
+    record.update({"tactic_id": None, "iocs": []})
+    return record
+
+
+class InsightWorker:
+    def __init__(self, conn, publish=None, model_id=None, predict=None):
+        self.conn = conn
+        self.publish = publish
+        self.model_id = insight_model.MODEL_ID if model_id is None else model_id
+        self.predict = predict or insight_model.predict
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread = None
+        self._last_rowid = 0
+
+    def notify(self):
+        """Called after a command or session_end is stored. Never blocks."""
+        self._wake.set()
+
+    def start(self):
+        if self.model_id is not None:
+            db.requeue_pending(self.conn)     # a model now exists: analyze old pending rows
+        self._thread = threading.Thread(target=self._run, name="insight-worker", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        self._wake.set()
+        if self._thread:
+            self._thread.join(timeout=5)
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                self.run_once()
+            except Exception:
+                log.exception("insight worker loop failed")
+            self._wake.wait(POLL_SECONDS)
+            self._wake.clear()
+
+    def run_once(self):
+        """Analyze everything waiting, oldest first. Returns how many rows were done."""
+        done = 0
+        while not self._stop.is_set():
+            rows = db.commands_to_analyze(self.conn, self._last_rowid, BATCH)
+            if not rows:
+                return done
+            for row in rows:
+                self._last_rowid = row["rowid"]   # never retried in a loop, even if it fails
+                self._analyze(row)
+                done += 1
+        return done
+
+    def _analyze(self, row):
+        sid, seq = row["session_id"], row["seq"]
+        try:
+            record = build_record(row["command"], self.conn, self.model_id, self.predict)
+        except Exception:
+            log.exception("insight failed for %s #%s", sid, seq)
+            record = _error_record(self.model_id)
+        try:
+            db.save_insight(self.conn, sid, seq, record)
+        except Exception:
+            log.exception("could not store insight for %s #%s", sid, seq)
+            return
+        if self.publish:
+            try:
+                self.publish({"type": "insight", "session_id": sid, "seq": seq,
+                              "insight": record, "summary": db.session_context(self.conn, sid)})
+            except Exception:
+                log.exception("could not publish insight for %s #%s", sid, seq)

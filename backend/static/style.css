@@ -102,3 +102,6 @@ table.attempts td.mono { font-family: var(--mono); }
 .credits { max-width: 1500px; margin: 0 auto; padding: 0 18px 18px; font-size: 12px; }
 .credits a { color: var(--primary); }
 .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.chip.pending { background: transparent; border: 1px dashed #9CB8B4; color: #5B6B6A; }
+.chip.ioc { background: #FDF1DC; color: #6B4A0E; font-family: ui-monospace, Consolas, monospace; }
+.iocs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; width: 100%; }

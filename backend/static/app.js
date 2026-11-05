@@ -146,19 +146,79 @@ function attempts(s) {
   return p;
 }
 
-function insightView(raw) {
+// Insight record from backend/insight_worker.py. intent/effect/stage/danger come
+// from the model (null = "pending" until Phase 5.7); IOCs come from code and are
+// only "seen in the command", never verified.
+const MODEL_FIELDS = ["intent", "effect", "stage", "danger"];
+const STATUS_TEXT = { pending: "model pending", ok: "model", fallback: "model output invalid" };
+
+function iocChip(ioc) {
+  const via = ioc.source === "base64" ? " (base64)" : "";
+  return el("span", "chip ioc", `${ioc.type}${via}: ${ioc.value}${ioc.truncated ? " …" : ""}`);
+}
+
+function insightView(rec) {
   const box = el("div", "insight");
-  if (!raw) { box.append(el("span", "muted", "Insight: pending")); return box; }
-  let data;
-  try { data = JSON.parse(raw); } catch { box.append(el("span", "muted", "Insight: unreadable")); return box; }
-  box.append(el("span", "muted", "Insight:"));
-  Object.entries(data).forEach(([k, v]) =>
-    box.append(el("span", "chip", `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)));
+  if (typeof rec === "string") { try { rec = JSON.parse(rec); } catch { rec = undefined; } }
+  if (rec === null || rec === undefined) {
+    box.append(el("span", "muted", "Insight: queued"));
+    return box;
+  }
+  if (typeof rec !== "object") { box.append(el("span", "muted", "Insight: unreadable")); return box; }
+  box.append(el("span", "muted", `Insight (${STATUS_TEXT[rec.status] ?? "unknown"}):`));
+  MODEL_FIELDS.forEach(k => {
+    const v = rec.status === "ok" ? rec[k] : null;
+    box.append(el("span", v ? "chip" : "chip pending", `${k}: ${v ?? "pending"}`));
+  });
+  if (rec.status === "ok" && rec.tactic_id) box.append(el("span", "chip", `ATT&CK: ${rec.tactic_id}`));
+  const iocs = Array.isArray(rec.iocs) ? rec.iocs : [];
+  const row = el("div", "iocs");
+  row.append(el("span", "muted", iocs.length ? "IOCs seen in the command:" : "IOCs: none"));
+  iocs.forEach(i => row.append(iocChip(i)));
+  box.append(row);
   return box;
+}
+
+function summaryPanel(s) {
+  const p = el("section", "panel");
+  p.id = "insight-summary";
+  p.append(el("h2", null, "Session insight"));
+  const sum = s.insight_summary;
+  if (!sum) { p.append(el("p", "muted", "Not available.")); return p; }
+  const c = sum.counts || {};
+  const dl = el("dl", "facts");
+  const add = (label, value) => {
+    const d = el("div"); d.append(el("dt", null, label), el("dd", null, value)); dl.append(d);
+  };
+  add("Analyzed by model", `${c.ok ?? 0} of ${s.commands.length}` +
+      (c.pending ? ` (${c.pending} pending)` : "") + (c.queued ? ` (${c.queued} queued)` : "") +
+      (c.fallback ? ` (${c.fallback} invalid)` : ""));
+  add("Max danger", sum.max_danger ?? "pending");
+  add("Tactics (first seen)", sum.tactics.length
+      ? sum.tactics.map(t => `${t.stage} ${t.tactic_id} (#${t.first_seq})`).join(" → ") : "pending");
+  add("IOCs", `${sum.iocs.length}`);
+  p.append(dl);
+  if (sum.iocs.length) {
+    const t = el("table", "attempts");
+    const hr = el("tr");
+    ["Type", "Value", "Seen", "First command"].forEach(h => hr.append(el("th", null, h)));
+    t.append(hr);
+    sum.iocs.forEach(i => {
+      const tr = el("tr");
+      tr.append(el("td", null, i.type), el("td", "mono", i.value + (i.truncated ? " …" : "")),
+                el("td", null, i.source === "base64" ? "decoded base64" : "as typed"),
+                el("td", null, `#${i.first_seq}`));
+      t.append(tr);
+    });
+    p.append(t);
+  }
+  p.append(el("p", "muted", "IOCs are extracted from the attacker's text: seen, not verified."));
+  return p;
 }
 
 function turnView(c) {
   const li = el("li", "turn");
+  li.dataset.seq = c.seq;
   const meta = el("div", "meta");
   meta.append(el("span", "seq", `#${c.seq}`), el("span", null, when(c.timestamp)));
   if (c.typed_password !== null && c.typed_password !== undefined)
@@ -265,7 +325,7 @@ function reportPanel(s) {
 function renderDetail() {
   const d = document.getElementById("detail");
   const s = selected;
-  const parts = [facts(s), attempts(s), timeline(s)];
+  const parts = [facts(s), summaryPanel(s), attempts(s), timeline(s)];
   if (s.file_transfers.length) parts.push(transfers(s));
   parts.push(reportPanel(s));
   d.replaceChildren(...parts);
@@ -286,10 +346,22 @@ async function select(id) {
 
 // ---- live feed ---------------------------------------------------------------
 
+function onInsight(ev) {
+  const c = selected.commands.find(x => x.seq === ev.seq);
+  if (!c) return;                     // the command itself arrives with the reload
+  c.insight = ev.insight;
+  const li = [...document.querySelectorAll("#timeline li.turn")].find(n => n.dataset.seq === String(ev.seq));
+  if (li) li.querySelector(".insight").replaceWith(insightView(ev.insight));
+  selected.insight_summary = ev.summary;
+  const old = document.getElementById("insight-summary");
+  if (old) old.replaceWith(summaryPanel(selected));
+}
+
 function onEvent(ev) {
-  if (ev.type !== "command") scheduleLibraryReload();
+  if (ev.type !== "command" && ev.type !== "insight") scheduleLibraryReload();
   if (!selected || ev.session_id !== selectedId) return;
-  if (ev.type === "command" && !selected.commands.some(c => c.seq === ev.seq)) {
+  if (ev.type === "insight") onInsight(ev);
+  else if (ev.type === "command" && !selected.commands.some(c => c.seq === ev.seq)) {
     selected.commands.push({ seq: ev.seq, timestamp: ev.timestamp, command: ev.command,
                              response: ev.response, typed_password: ev.typed_password, insight: null });
     const ol = document.getElementById("timeline");

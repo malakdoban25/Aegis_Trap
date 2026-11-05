@@ -9,7 +9,8 @@ Endpoints
     POST /events                 honeypot -> backend (AEGIS_EVENT_URL)
     GET  /api/sessions           session library (?ip=, ?limit=, ?offset=)
     GET  /api/sessions/{id}      one session: logins, commands, transfers, report
-    GET  /api/stream             live events for the dashboard (text/event-stream)
+    GET  /api/stream             live events for the dashboard (text/event-stream),
+                                 plus `insight` events from the insight worker
     GET  /                       dashboard (backend/static/)
 
 Everything in an event is attacker data. It is checked for shape here, stored
@@ -18,7 +19,9 @@ it into the page as text (textContent), and the CSP below blocks inline scripts.
 """
 
 import asyncio
+import contextlib
 import json
+import logging
 import os
 import re
 
@@ -30,6 +33,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import db
 import geo
+import insight_worker
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 HOST = "127.0.0.1"   # never 0.0.0.0: the dashboard has no login
@@ -49,12 +53,35 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+conn = db.connect()
+_subscribers: set = set()
+_loop = None
+
+
+def _publish_from_thread(event: dict) -> None:
+    """The insight worker runs in its own thread; hand its events to the event loop."""
+    if _loop is not None:
+        _loop.call_soon_threadsafe(_publish, event)
+
+
+worker = insight_worker.InsightWorker(conn, publish=_publish_from_thread)
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    global _loop
+    _loop = asyncio.get_running_loop()
+    worker.start()
+    try:
+        yield
+    finally:
+        worker.stop()
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 # A web page the analyst visits can't reach this server through DNS rebinding:
 # requests must name the loopback host.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
-conn = db.connect()
-_subscribers: set = set()
 
 
 @app.middleware("http")
@@ -111,6 +138,8 @@ async def receive_event(request: Request):
         raise HTTPException(400, "invalid JSON")
     await run_in_threadpool(db.store_event, conn, event, geo.lookup)
     _publish(_live_view(event))
+    if event["type"] in ("command", "session_end"):
+        worker.notify()          # the analysis runs later in the worker thread
     return {"ok": True}
 
 
@@ -159,4 +188,5 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 if __name__ == "__main__":
     import uvicorn
+    logging.basicConfig(level=logging.INFO)
     uvicorn.run(app, host=HOST, port=PORT)

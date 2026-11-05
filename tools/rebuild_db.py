@@ -5,6 +5,10 @@ sessions already stored are left as they are.
 
     python tools/rebuild_db.py [sessions_dir]
 
+Rebuilt commands have no insight yet; the backend's insight worker analyzes
+them (IOCs, session summary) the next time it runs, or within a few seconds
+if it is running now.
+
 Reports are not restored (their file names don't carry the session ID); the
 backups stay in Honeypot/logs/reports/.
 """

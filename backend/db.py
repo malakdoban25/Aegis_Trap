@@ -8,6 +8,8 @@ it is only ever passed as a query parameter, never formatted into SQL.
 
 import json
 import os
+
+import insight_schema
 import sqlite3
 import threading
 
@@ -46,7 +48,7 @@ CREATE TABLE IF NOT EXISTS commands (
     command         TEXT,
     response        TEXT,
     typed_password  TEXT,
-    insight         TEXT,    -- validated insight JSON (Phase 5), NULL until then
+    insight         TEXT,    -- insight record JSON (insight_worker.py), NULL: not analyzed yet
     PRIMARY KEY (session_id, seq)
 );
 CREATE TABLE IF NOT EXISTS file_transfers (
@@ -56,6 +58,12 @@ CREATE TABLE IF NOT EXISTS file_transfers (
     path        TEXT,
     details     TEXT,        -- remaining fields as JSON (sha256, size, ...)
     UNIQUE (session_id, timestamp, action, path)
+);
+CREATE TABLE IF NOT EXISTS insight_cache (
+    model       TEXT NOT NULL,   -- insight_model.MODEL_ID: a new model never reuses old answers
+    command     TEXT NOT NULL,   -- normalized command line (whitespace collapsed)
+    result      TEXT NOT NULL,   -- {"status": ok/fallback, "fields": {4 model fields}}
+    PRIMARY KEY (model, command)
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_start ON sessions (start_time);
 CREATE INDEX IF NOT EXISTS idx_sessions_ip ON sessions (src_ip);
@@ -199,6 +207,13 @@ def get_session(conn, sid: str):
         return _get_session(conn, sid)
 
 
+def _decode_insight(raw):
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
+
+
 def _get_session(conn, sid: str):
     row = conn.execute(f"SELECT {LIST_COLUMNS}, report FROM sessions WHERE session_id = ?",
                        (sid,)).fetchone()
@@ -210,6 +225,90 @@ def _get_session(conn, sid: str):
                              "WHERE session_id = ? ORDER BY timestamp")
     out["commands"] = q("SELECT seq, timestamp, command, response, typed_password, insight "
                         "FROM commands WHERE session_id = ? ORDER BY seq")
+    for c in out["commands"]:
+        c["insight"] = _decode_insight(c["insight"])
     out["file_transfers"] = q("SELECT timestamp, action, path, details FROM file_transfers "
                               "WHERE session_id = ? ORDER BY timestamp")
+    out["insight_summary"] = _summary(out["commands"])
     return out
+
+
+# ---- insight worker ----------------------------------------------------------
+
+def commands_to_analyze(conn, after_rowid: int, limit: int) -> list:
+    """Commands without an insight, in the order they were stored."""
+    with _lock:
+        return [dict(r) for r in conn.execute(
+            "SELECT rowid, session_id, seq, command FROM commands "
+            "WHERE rowid > ? AND insight IS NULL ORDER BY rowid LIMIT ?", (after_rowid, limit))]
+
+
+def save_insight(conn, sid: str, seq: int, record: dict) -> None:
+    with _lock, conn:
+        conn.execute("UPDATE commands SET insight = ? WHERE session_id = ? AND seq = ?",
+                     (json.dumps(record), sid, seq))
+
+
+def requeue_pending(conn) -> None:
+    """Once a model exists, commands stored as "pending" are analyzed again."""
+    with _lock, conn:
+        conn.execute("UPDATE commands SET insight = NULL "
+                     "WHERE json_extract(insight, '$.status') = 'pending'")
+
+
+def cache_get(conn, model: str, command: str):
+    with _lock:
+        row = conn.execute("SELECT result FROM insight_cache WHERE model = ? AND command = ?",
+                           (model, command)).fetchone()
+    return json.loads(row["result"]) if row else None
+
+
+def cache_put(conn, model: str, command: str, result: dict) -> None:
+    with _lock, conn:
+        conn.execute("INSERT OR REPLACE INTO insight_cache VALUES (?, ?, ?)",
+                     (model, command, json.dumps(result)))
+
+
+def _summary(commands: list) -> dict:
+    """Session context, computed from the stored rows: tactics in order of first
+    appearance, maximum danger and all IOCs. Only "ok" model answers count;
+    pending and fallback rows add their IOCs but no tactic or danger."""
+    tactics, iocs, seen_iocs, timeline = [], [], set(), []
+    counts = {"pending": 0, "ok": 0, "fallback": 0, "queued": 0}
+    max_danger = None
+    for c in commands:
+        rec = c.get("insight")
+        if not isinstance(rec, dict):
+            counts["queued"] += 1
+            timeline.append({"seq": c["seq"], "timestamp": c["timestamp"], "status": "queued",
+                             "stage": None, "danger": None})
+            continue
+        status = rec.get("status")
+        counts[status] = counts.get(status, 0) + 1
+        ok = status == "ok"
+        stage, danger = (rec.get("stage"), rec.get("danger")) if ok else (None, None)
+        timeline.append({"seq": c["seq"], "timestamp": c["timestamp"], "status": status,
+                         "stage": stage, "danger": danger})
+        if ok and stage in insight_schema.STAGES and stage != "none"                 and stage not in (t["stage"] for t in tactics):
+            tactics.append({"stage": stage, "tactic_id": insight_schema.STAGES[stage],
+                            "first_seq": c["seq"]})
+        if ok and danger in insight_schema.DANGERS and (
+                max_danger is None or insight_schema.DANGERS.index(danger)
+                > insight_schema.DANGERS.index(max_danger)):
+            max_danger = danger
+        for ioc in rec.get("iocs") or []:
+            key = (ioc.get("type"), ioc.get("value"))
+            if key not in seen_iocs:
+                seen_iocs.add(key)
+                iocs.append({**ioc, "first_seq": c["seq"]})
+    return {"counts": counts, "tactics": tactics, "max_danger": max_danger,
+            "iocs": iocs, "timeline": timeline}
+
+
+def session_context(conn, sid: str) -> dict:
+    with _lock:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT seq, timestamp, insight FROM commands WHERE session_id = ? ORDER BY seq", (sid,))]
+    for r in rows:
+        r["insight"] = _decode_insight(r["insight"])
+    return _summary(rows)
