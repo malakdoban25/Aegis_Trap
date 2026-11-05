@@ -79,3 +79,20 @@ persona value was used (your instruction of 2026-11-04).
 ## 5. Not verified in this pass
 
 - The SSH layer tests (12) were skipped: `paramiko` and `fastapi` are not installed in this Python, and no venv exists. `ssh_server.py` was not changed; the new commands only use the existing HANG/PASSWORD/EXIT sentinels. A manual `ssh -p 2222` session is still worth doing before the next lab run.
+
+## 6. Found by the Phase 4 lab playbooks (2026-11-05)
+
+Found by running `tools/lab_playbooks.py` against the honeypot. Not changed in code (your rule of 2026-11-04). Items already listed above (SUID bits 2.1, `/etc/sudoers` mode 2.3, binary sizes 2.4) are not repeated.
+
+| # | Issue | Why it is wrong | Fix would touch |
+|---|---|---|---|
+| 6.1 | **High.** `top -bn1` → `bash: top: command not found`. | `top` is in `procps`, installed on every stock Ubuntu; recon bots run `top` often. | Add a `top -b` handler built from `_PROCS`, or at least remove `top` from the absent list. |
+| 6.2 | **High.** `cat /etc/ssh/sshd_config` → `No such file or directory`, but `grep -ri password /etc` prints lines from that same file. | Two tools disagree about one file; `sshd_config` is a common check. | Put the file's content in the VFS (the grep already has it). |
+| 6.3 | **Medium.** `(crontab -l 2>/dev/null; echo '…') \| crontab -` stores the line with a trailing `)`; `crontab -l` then shows `… \| sh)`. | Subshell `( … )` in a pipeline is not parsed; this is the most common botnet persistence line. | `sys_tools` pipeline / subshell parsing. |
+| 6.4 | **Medium.** `touch -r /bin/ls /tmp/.cache` → `touch: cannot touch '/bin/ls': Permission denied`. | `-r FILE` is the reference file, not a target; real touch succeeds silently (timestomping, `stealth`). | `touch` option parsing. |
+| 6.5 | **Medium.** `last` shows `reboot system boot 5.15.0-91-generi`, but `uname -r` is `6.8.0-1046-aws`. | Kernel versions disagree. | `_fmt_last` reboot line. |
+| 6.6 | **Medium, [verify].** `systemctl status rsyslog` → `Unit rsyslog.service could not be found.` | A stock 22.04 server image normally runs rsyslog (`/var/log/syslog`, `auth.log` exist in the VFS). Check on the instance. | `_UNITS` and `_PROCS`. |
+| 6.7 | **Low, [verify].** `service auditd stop` asks for the polkit password, then says Access denied. | auditd is not installed on stock Ubuntu; real systemctl may answer `Unit auditd.service not loaded.` (unverified whether polkit asks first). | `_UNITS` lookup before the polkit prompt. |
+| 6.8 | **Low.** `ls -la /home` shows `.` as `ubuntu ubuntu`. | `/home` is `root root 755`. Related to 1.10. | `vfs.do_ls`. |
+| 6.9 | **Low (log noise only).** `unset HISTFILE` and `export HISTFILE=/dev/null` reach the generic fallback. Output is right (empty). | They appear in `fallback_commands.log` as if unhandled. | Treat `unset`/`export` as builtins. |
+| 6.10 | **Note (IOCs, Phase 5).** In the miner playbook `iocs.py` extracts the URLs and IP, but not the pool `pool.miner.example:3333` or the Monero wallet after `-u`. | Pool addresses and wallets are the main IOCs of miner sessions. | `backend/iocs.py` (host:port and wallet patterns). |

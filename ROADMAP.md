@@ -69,8 +69,9 @@ Method:
 
 The honeypot is a simulation: no attacker input is ever executed, so there is no shell escape to contain (CLAUDE.md hard rule 5). Packaging is for convenience only, not isolation.
 
-- [ ] Optional: Docker image or plain `python main.py` service, whichever is faster to deploy.
-- [ ] Lab attacker script that replays scripted attack sessions (from dataset inputs and known botnet playbooks) over SSH; ends with a short manual "human attacker" session.
+- [x] Packaging (Malak, 2026-11-05): plain Python, no Docker for the lab. `tools/lab_start.ps1` starts backend + honeypot in two windows (Docker can be revisited in Phase 8).
+- [x] Lab attacker (Malak, 2026-11-05): `tools/lab_attacker.py` (Paramiko client, interactive shell, answers password prompts, Ctrl+C on hangs, `--check-backend`) replays 9 scripted sessions from `tools/lab_playbooks.py` (documentation-only IPs/domains) and a random `dataset` session. Tested end to end 2026-11-05: all sessions stored in the backend. Test: `tests/test_lab_playbooks.py`. Findings → `PERSONA_ISSUES.md` section 6.
+- [ ] Manual "human attacker" session (`LAB.md` step 4), by Malak.
 
 ## Phase 5 — Insight model (weeks 3–10, the schedule risk)
 
