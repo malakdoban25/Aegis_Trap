@@ -92,3 +92,26 @@ def offset(t: datetime, colon: bool = False) -> str:
     sign = "+" if off >= 0 else "-"
     h, m = divmod(abs(off), 60)
     return f"{sign}{h:02d}:{m:02d}" if colon else f"{sign}{h:02d}{m:02d}"
+
+
+# coreutils ls: a time older than six months (half a Gregorian year) or in the
+# future is shown with its year instead of hour:minute.
+_SIX_MONTHS = timedelta(seconds=31556952 // 2)
+
+
+def ls_date(stamp: str) -> str:
+    """Display form of a VFS date. The VFS stores `Mon dd HH:MM` (no year) or
+    `Mon dd  YYYY`; a yearless date is taken as this year, or last year when
+    that would put it more than a day in the future (same rule as find/stat)."""
+    s = " ".join(stamp.split())
+    try:
+        t = datetime.strptime(s, "%b %d %H:%M")
+    except ValueError:
+        return stamp  # already has a year, or not a date we know
+    now = naive_now()
+    t = t.replace(year=now.year)
+    if t > now + timedelta(days=1):
+        t = t.replace(year=now.year - 1)
+    if now - _SIX_MONTHS < t <= now + timedelta(minutes=1):
+        return stamp
+    return f"{t:%b} {t.day:2d}  {t.year}"

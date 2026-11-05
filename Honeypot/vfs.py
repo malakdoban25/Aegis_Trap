@@ -1695,7 +1695,7 @@ class VirtualFileSystem:
                     content = parent_dir.contents.get(file_name, "")
                     size = len(content) if content else 0
                     perms = self.mode_of(parent_dir, file_name, abs_path, False)
-                    return (f"{perms} 1 {owner} {group} {size} {date_str} {target}", 0)
+                    return (f"{perms} 1 {owner} {group} {size} {persona_clock.ls_date(date_str)} {target}", 0)
                 return (target, 0)
             return (f"ls: cannot access '{target}': No such file or directory", 2)
 
@@ -1778,7 +1778,7 @@ class VirtualFileSystem:
         formatted = []
         for perms, links, own, grp, size, date, name in rows:
             formatted.append(
-                f"{perms} {links} {own} {grp} {size:>{size_width}} {date} {name}"
+                f"{perms} {links} {own} {grp} {size:>{size_width}} {persona_clock.ls_date(date)} {name}"
             )
 
         return (f"total {total_blocks}\n" + "\n".join(formatted), 0)

@@ -474,11 +474,7 @@ def _ls_line(vfs, e, shown):
     u, g = owner(vfs, e)
     sz = size(e)
     blocks = 4 if e.is_dir else (-(-sz // 4096)) * 4
-    when = mtime(e)
-    if abs((_NOW() - when).days) > 180:
-        date = when.strftime("%b %e  %Y")
-    else:
-        date = when.strftime("%b %e %H:%M")
+    date = persona_clock.ls_date(mtime_str(e))  # same six-month rule as ls -l
     links = 2 if e.is_dir else 1
     return f"{inode(e.path):>9} {blocks:>6} {m}  {links:>2} {u:<8} {g:<8} {sz:>8} {date} {shown}"
 

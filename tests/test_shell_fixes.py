@@ -47,7 +47,7 @@ class Touch(Base):
     def test_reference_file_is_not_a_target(self):
         self.run_cmd("touch /tmp/.cache")
         self.assertEqual(self.run_cmd("touch -r /bin/ls /tmp/.cache"), "")
-        self.assertIn(" Feb 10 04:12 ", self.run_cmd("ls -l /tmp/.cache"))
+        self.assertEqual(self.run_cmd("ls -l /tmp/.cache").split()[5:8], self.run_cmd("ls -l /bin/ls").split()[5:8])
         self.assertEqual(self.run_cmd("touch --reference=/bin/ls /tmp/b"), "")
         self.assertEqual(self.run_cmd("touch -r /nope /tmp/a"),
                          "touch: failed to get attributes of '/nope': No such file or directory")
@@ -68,6 +68,30 @@ class Last(Base):
         reboot = [ln for ln in self.run_cmd("last").split("\n") if ln.startswith("reboot")]
         self.assertEqual(len(reboot), 1)
         self.assertIn(f" {self.run_cmd('uname -r')} ", reboot[0])
+
+
+class LsDates(Base):
+    """coreutils: dates older than six months (or in the future) show the year (6.11)."""
+
+    def test_six_month_rule(self):
+        from datetime import timedelta
+        import persona_clock as pc
+        now = pc.naive_now()
+        recent = (now - timedelta(days=30)).strftime("%b %e %H:%M")
+        old = (now - timedelta(days=200)).replace(hour=4, minute=12)
+        future = now + timedelta(days=40)
+        self.assertEqual(pc.ls_date(recent), recent)
+        self.assertEqual(pc.ls_date(old.strftime("%b %e %H:%M")), f"{old:%b} {old.day:2d}  {old.year}")
+        self.assertEqual(pc.ls_date("Jan 15  2025"), "Jan 15  2025")
+        self.assertTrue(pc.ls_date(future.strftime("%b %e %H:%M")).endswith(str(now.year - 1))
+                        or future.year != now.year)
+
+    def test_ls_and_find_agree_and_new_files_show_time(self):
+        ls_date = self.run_cmd("ls -l /etc/passwd").split()[5:8]
+        find_date = self.run_cmd("find /etc/passwd -ls").split()[7:10]
+        self.assertEqual(ls_date, find_date)
+        self.run_cmd("touch /tmp/fresh")
+        self.assertRegex(self.run_cmd("ls -l /tmp/fresh").split()[7], r"^\d\d:\d\d$")
 
 
 if __name__ == "__main__":
