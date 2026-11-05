@@ -688,7 +688,9 @@ class SSHServerHandler(paramiko.ServerInterface):
                         self.channel.send(response.replace("\n", "\r\n") + "\r\n")
 
                 if _hang_mode:
-                    # Simulate nc -l: absorb input, echo printable chars, Ctrl+C returns to shell
+                    # Simulate nc -l: absorb input, echo printable chars, Ctrl+C returns to shell.
+                    # Interactive top: no echo, and `q` quits as well as Ctrl+C.
+                    _is_top = command.strip().split()[0] == "top"
                     _nc_disconnected = False
                     while True:
                         try:
@@ -702,6 +704,11 @@ class SSHServerHandler(paramiko.ServerInterface):
                         if _hdata == b"\x03":  # Ctrl+C
                             self.channel.send("^C\r\n")
                             break
+                        if _is_top:
+                            if _hdata in (b"q", b"Q"):
+                                self.channel.send("\r\n")
+                                break
+                            continue
                         if _hdata in (b"\r", b"\n"):
                             self.channel.send("\r\n")
                         elif len(_hdata) == 1 and chr(_hdata[0]).isprintable():

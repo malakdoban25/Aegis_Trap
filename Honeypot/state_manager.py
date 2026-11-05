@@ -19,6 +19,7 @@ import user_tools  # noqa: F401
 import net_cmds  # noqa: F401
 import archive_tools  # noqa: F401
 import time_tools  # noqa: F401
+import top_tool  # noqa: F401
 
 
 PERSONA_DATA = {
@@ -482,7 +483,6 @@ search eu-central-1.compute.internal""",
     'etc_shadow': 'cat: /etc/shadow: Permission denied',
     'etc_shells': '# /etc/shells: valid login shells\n/bin/sh\n/bin/bash\n/usr/bin/bash\n/bin/rbash\n/usr/bin/rbash\n/usr/bin/sh\n/bin/dash\n/usr/bin/dash\n/usr/bin/tmux\n/usr/bin/screen',
     'etc_ssh_ssh_config': '# This is the ssh client system-wide configuration file.  See\n# ssh_config(5) for more information.  This file provides defaults for\n# users, and the values can be changed in per-user configuration files\n# or on the command line.\n\n# Configuration data is parsed as follows:\n#  1. command line options\n#  2. user-specific file\n#  3. system-wide file\n# Any configuration value is only changed the first time it is set.\n# Thus, host-specific definitions should be at the beginning of the\n# configuration file, and defaults at the end.\n\n# Site-wide defaults for some commonly used options.  For a comprehensive\n# list of available options, their meanings and defaults, please see the\n# ssh_config(5) man page.\n\nInclude /etc/ssh/ssh_config.d/*.conf\n\nHost *\n#   ForwardAgent no\n#   ForwardX11 no\n#   ForwardX11Trusted yes\n#   PasswordAuthentication yes\n#   HostbasedAuthentication no\n#   GSSAPIAuthentication no\n#   GSSAPIDelegateCredentials no\n#   GSSAPIKeyExchange no\n#   GSSAPITrustDNS no\n#   BatchMode no\n#   CheckHostIP yes\n#   AddressFamily any\n#   ConnectTimeout 0\n#   StrictHostKeyChecking ask\n#   IdentityFile ~/.ssh/id_rsa\n#   IdentityFile ~/.ssh/id_dsa\n#   IdentityFile ~/.ssh/id_ecdsa\n#   IdentityFile ~/.ssh/id_ed25519\n#   Port 22\n#   Ciphers aes128-ctr,aes192-ctr,aes256-ctr,aes128-cbc,3des-cbc\n#   MACs hmac-md5,hmac-sha1,umac-64@openssh.com\n#   EscapeChar ~\n#   Tunnel no\n#   TunnelDevice any:any\n#   PermitLocalCommand no\n#   VisualHostKey no\n#   ProxyCommand ssh -q -W %h:%p gateway.example.com\n#   RekeyLimit 1G 1h\n#   UserKnownHostsFile ~/.ssh/known_hosts.d/%k\n    SendEnv LANG LC_*\n    HashKnownHosts yes\n    GSSAPIAuthentication yes',
-    'etc_ssh_sshd_config': 'cat: /etc/ssh/sshd_config: No such file or directory',
     'etc_sudoers': 'cat: /etc/sudoers: Permission denied',
     'export': """export DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/1000/bus'
 export HOME='/home/ubuntu'
@@ -3502,7 +3502,6 @@ COMMAND_MAP = {
     "cat /etc/group": "etc_group",
     "cat /etc/shells": "etc_shells",
     "cat /etc/resolv.conf": "etc_resolv_conf",
-    "cat /etc/ssh/sshd_config": "etc_ssh_sshd_config",
     "cat /etc/ssh/ssh_config": "etc_ssh_ssh_config",
     "cat /proc/sys/kernel/hostname": "proc_sys_kernel_hostname",
     "cat /proc/sys/kernel/osrelease": "proc_sys_kernel_osrelease",
