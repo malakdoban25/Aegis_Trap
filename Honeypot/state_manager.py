@@ -1505,7 +1505,9 @@ def _fmt_last(username, client_ip, count=10):
             break
     # Reboot line
     boot_str = boot_eet.strftime("%a %b %d %H:%M")
-    lines.append(f"reboot   system boot  5.15.0-91-generi {boot_str}   still running")
+    # Same kernel as `uname -r`; last cuts the field to 16 characters.
+    kernel = PERSONA_DATA["uname_r"][:16]
+    lines.append(f"reboot   system boot  {kernel:<16s} {boot_str}   still running")
     lines.append("")
     lines.append(f"wtmp begins {boot_eet.strftime('%a %b %d %H:%M:%S %Y')}")
     return "\n".join(lines)
@@ -4270,10 +4272,26 @@ def _split_command_sequence(cmdline: str) -> list | None:
     in_single = False
     in_double = False
     i = 0
+    depth = 0  # inside ( ... ) or $( ... ): separators belong to the group
     has_separator = False
     while i < len(cmdline):
         c = cmdline[i]
-        if c == "'" and not in_double:
+        if c in "()" and not in_single and not in_double:
+            depth = depth + 1 if c == "(" else max(depth - 1, 0)
+            current.append(c)
+        elif depth:
+            if c == "\\" and i + 1 < len(cmdline):
+                current.append(cmdline[i:i + 2])
+                i += 2
+                continue
+            if c == "'" or c == '"':
+                q = cmdline.find(c, i + 1)
+                q = len(cmdline) - 1 if q == -1 else q
+                current.append(cmdline[i:q + 1])
+                i = q + 1
+                continue
+            current.append(c)
+        elif c == "'" and not in_double:
             in_single = not in_single
             current.append(c)
         elif c == '"' and not in_single:
@@ -4525,6 +4543,10 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
         vfs.last_status = status
         return vfs.snapshot(), "\n".join(combined_output) if combined_output else ""
 
+    sub = _run_subshell(cmdline, username, client_ip, client_port, vfs=vfs)
+    if sub is not None:
+        return vfs.snapshot(), sub
+
     vfs._status_set = False
     response = _run_single(cmdline, username, client_ip, client_port, vfs=vfs, _in_chain=_in_chain)
     if not vfs._status_set:
@@ -4685,6 +4707,61 @@ def _run_for_loop(cmdline, username, client_ip, client_port, *, vfs):
     return text
 
 
+_SUB_REDIRECT = re.compile(r"^(\d|&)?(>>?)\s*(\S+)\s*(.*)$", re.S)
+
+
+def _run_subshell(cmdline, username, client_ip, client_port, *, vfs):
+    """`( LIST ) [| cmd ...] [> file] [&]`: LIST runs in a subshell (its cd and
+    variables do not leak). Returns the terminal text, or None if the line is
+    not a subshell. `$((…))` arithmetic is not a subshell."""
+    if not cmdline.startswith("(") or cmdline.startswith("(("):
+        return None
+    end = _find_close_paren(cmdline, 1)
+    if end == -1:
+        vfs.last_status = 2
+        return "-bash: syntax error: unexpected end of file"
+    inner, rest = cmdline[1:end].strip(), cmdline[end + 1:].strip()
+    if not inner:
+        vfs.last_status = 2
+        return "-bash: syntax error near unexpected token `)'"
+    saved_cwd, saved_vars = vfs.cwd, dict(vfs.shell_vars)
+    try:
+        _s, text = update_state_and_snapshot(inner, username, client_ip, client_port, vfs=vfs,
+                                             _record_history=False, _in_chain=True)
+    finally:
+        vfs.cwd, vfs.shell_vars = saved_cwd, saved_vars
+    status = vfs.last_status
+    ctx = _ctx(username, client_ip, client_port, vfs)
+    if rest.startswith("&") and not rest.startswith("&&") and not rest.startswith("&>"):
+        rest = rest[1:].strip()  # background job: same effect here
+    m = _SUB_REDIRECT.match(rest)
+    while m:  # ( … ) > file, 2>/dev/null, &> file
+        fd, op, target, rest = m.group(1), m.group(2), m.group(3), m.group(4).strip()
+        if fd == "2":
+            pass  # the group's stderr is not separated from its stdout here
+        else:
+            err = _redirect_target_error(target, vfs, username)
+            if err:
+                vfs.last_status = 1
+                return f"-bash: {target}: {err}"
+            sys_tools.write_file(ctx, target, sys_tools.as_file(text) if text else "", op == ">>")
+            text = ""
+        m = _SUB_REDIRECT.match(rest)
+    if rest.startswith("|") and not rest.startswith("||"):
+        stages = text_tools.split_pipeline(rest[1:].strip())
+        res = sys_tools.run_pipeline(stages, ctx, stdin=sys_tools.as_file(text) if text else "") if stages else None
+        if res is None:
+            vfs.last_status = 2
+            return "-bash: syntax error near unexpected token `|'"
+        text, status = res
+        rest = ""
+    vfs.last_status = status
+    if rest:
+        vfs.last_status = 2
+        return f"-bash: syntax error near unexpected token `{rest.split()[0]}'"
+    return text
+
+
 _ASSIGN_PREFIX = re.compile(r"""^([A-Za-z_]\w*)=('[^']*'|"[^"]*"|[^\s;|&<>'"]*)(\s+|$)""")
 
 # Command families that parse their own redirections (sys_tools handlers and
@@ -4806,6 +4883,106 @@ def _apply_redirections(cmdline: str, username: str, client_ip: str, client_port
     shown = sys_tools.render(ctx, res, red)
     vfs.last_status = status
     return shown
+
+
+def _ls_date(t: datetime) -> str:
+    """A time as `ls -l` shows it: hour for the last six months, else the year."""
+    now = persona_clock.naive_now()
+    t = t.replace(tzinfo=None)
+    recent = now - timedelta(days=182) <= t <= now + timedelta(hours=1)
+    return t.strftime("%b %e %H:%M") if recent else t.strftime("%b %e  %Y")
+
+
+def _touch_stamp(spec: str):
+    """touch -t [[CC]YY]MMDDhhmm[.ss] -> datetime or None."""
+    m = re.fullmatch(r"(\d{2}|\d{4})?(\d{8})(?:\.(\d{2}))?", spec)
+    if not m:
+        return None
+    year = m.group(1)
+    now = persona_clock.naive_now()
+    if year is None:
+        y = now.year
+    elif len(year) == 2:
+        y = (1900 if int(year) >= 69 else 2000) + int(year)
+    else:
+        y = int(year)
+    try:
+        return datetime.strptime(f"{y}{m.group(2)}{m.group(3) or '00'}", "%Y%m%d%H%M%S")
+    except ValueError:
+        return None
+
+
+_TOUCH_TRY = "Try 'touch --help' for more information."
+
+
+def _touch(raw: str, vfs, username: str) -> str:
+    """touch with its option arguments: -r/--reference, -d/--date, -t, -c, -a/-m/-h/-f."""
+    try:
+        argv = shlex.split(raw)[1:]
+    except ValueError:
+        return ""
+    stamp, no_create, files, i = None, False, [], 0
+    ref = date_s = t_s = None
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            files.extend(argv[i + 1:])
+            break
+        if a.startswith("--"):
+            name, eq, val = a[2:].partition("=")
+            if name in ("reference", "date") and not eq:
+                i += 1
+                val = argv[i] if i < len(argv) else ""
+            if name == "reference":
+                ref = val
+            elif name == "date":
+                date_s = val
+            elif name == "no-create":
+                no_create = True
+            elif name not in ("no-dereference", "time"):
+                return f"touch: unrecognized option '{a}'\n{_TOUCH_TRY}"
+        elif a.startswith("-") and len(a) > 1:
+            j = 1
+            while j < len(a):
+                c = a[j]
+                if c in "rdt":
+                    val = a[j + 1:]
+                    if not val:
+                        i += 1
+                        if i >= len(argv):
+                            return f"touch: option requires an argument -- '{c}'\n{_TOUCH_TRY}"
+                        val = argv[i]
+                    if c == "r":
+                        ref = val
+                    elif c == "d":
+                        date_s = val
+                    else:
+                        t_s = val
+                    break
+                if c == "c":
+                    no_create = True
+                elif c not in "amhf":
+                    return f"touch: invalid option -- '{c}'\n{_TOUCH_TRY}"
+                j += 1
+        else:
+            files.append(a)
+        i += 1
+    if ref is not None:
+        entry = file_tools.entry(vfs, ref)
+        if entry is None:
+            return f"touch: failed to get attributes of '{ref}': No such file or directory"
+        stamp = file_tools.mtime_str(entry)
+    elif date_s is not None:
+        t = time_tools.parse_date(date_s, persona_clock.now())
+        if t is None:
+            return f"touch: invalid date format '{date_s}'"
+        stamp = _ls_date(t)
+    elif t_s is not None:
+        t = _touch_stamp(t_s)
+        if t is None:
+            return f"touch: invalid date format '{t_s}'"
+        stamp = _ls_date(t)
+    return vfs.do_touch([], files, username, stamp=stamp, no_create=no_create)
 
 
 def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *, vfs, _in_chain: bool) -> str:
@@ -4969,7 +5146,7 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
         return resp if resp else ""
 
     if cmd == "touch":
-        resp = vfs.do_touch(flags, args, username)
+        resp = _touch(parsed["raw"], vfs, username)
         return resp if resp else ""
 
     if cmd == "rm":

@@ -1057,9 +1057,12 @@ class VirtualFileSystem:
         parent.subdir_mtimes[dir_name] = _now
         return None
 
-    def do_touch(self, flags: list, args: list, username: str = "ubuntu") -> str | None:
+    def do_touch(self, flags: list, args: list, username: str = "ubuntu",
+                 stamp: str | None = None, no_create: bool = False) -> str | None:
+        """stamp: the `ls -l` date to set (from -r/-d/-t), else now. no_create: -c."""
         if not args:
-            return "touch: missing file operand"
+            return "touch: missing file operand\nTry 'touch --help' for more information."
+        when = stamp or persona_clock.naive_now().strftime("%b %e %H:%M")
         errors = []
         for name in args:
             d, file_name, _ = self._resolve_file(name)
@@ -1076,16 +1079,18 @@ class VirtualFileSystem:
                     errors.append(f"touch: cannot touch '{name}': Permission denied")
                     continue
                 if file_name in d.files:
-                    d.file_mtimes[file_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
+                    d.file_mtimes[file_name] = when
                 else:
-                    d.subdir_mtimes[file_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
+                    d.subdir_mtimes[file_name] = when
+                continue
+            if no_create:
                 continue
             if not self.can_write_dir(full.rsplit("/", 1)[0] or "/", username):
                 errors.append(f"touch: cannot touch '{name}': Permission denied")
                 continue
             d.files.add(file_name)
             d.file_owners[file_name] = (username, username)
-            d.file_mtimes[file_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
+            d.file_mtimes[file_name] = when
         return "\n".join(errors) if errors else None
 
     def do_rm(self, flags: list, args: list, username: str = "ubuntu") -> str | None:
