@@ -14,8 +14,8 @@ session VFS) to see HOW it is answered: see REPLY_CLASSES. A fresh VFS means
 a command that depends on an earlier one (running a file downloaded before)
 is judged without that state.
 Malak's rule (2026-11-07): only commands the honeypot can really reply to go
-into the dataset. Which reply classes count is decided with her; the file
-keeps every command with its class so the filter is one line.
+into the dataset. Decided 2026-11-08: a reply counts when it is what a real
+server would answer (KEEP), not only when a specific handler wrote it.
 
 Commands are deduplicated by the insight cache key (whitespace collapsed).
 `family` is a first, automatic guess (base command + subcommand or target
@@ -23,7 +23,8 @@ file); it is reviewed together with the labels.
 
 Usage (from the repo root):
     python tools/extract_commands.py
-Writes insight_data/candidates.jsonl (every command) and prints counts.
+Writes insight_data/candidates.jsonl (every command, with `keep`) and
+insight_data/commands.jsonl (only the kept ones: the commands to label).
 """
 
 import json
@@ -42,6 +43,7 @@ import state_manager as sm  # noqa: E402
 
 OUT_DIR = os.path.join(ROOT, "insight_data")
 OUT_PATH = os.path.join(OUT_DIR, "candidates.jsonl")
+KEPT_PATH = os.path.join(OUT_DIR, "commands.jsonl")
 ORIGINAL_DATASET_COMMIT = "0d7af38"
 
 
@@ -121,11 +123,31 @@ REPLY_CLASSES = (
     "not_installed",    # "command not found" for a tool the persona deliberately lacks
     "fixed_error",      # generic fallback, but a fixed real error (root-only tool, apt lock)
     "not_found",        # "command not found" for anything else (gap or capture artifact)
-    "fallback_empty",   # generic fallback with empty output (often a gap)
+    "correct_empty",    # generic fallback, empty, and a real server prints nothing either
+    "fallback_empty",   # generic fallback with empty output where a real server prints something
     "error",            # the honeypot raised an exception
 )
+# Malak, 2026-11-08: the dataset keeps commands whose honeypot reply is what a
+# real Ubuntu 22.04 server would answer. fallback_empty / not_found are honeypot
+# gaps: listed in PERSONA_ISSUES.md, not put in the dataset.
+KEEP = {"handled", "not_installed", "fixed_error", "correct_empty"}
+
 # Handled by ssh_server.py before get_response is called.
 _SESSION_COMMANDS = {"exit", "logout", "quit"}
+# Builtins that print nothing when they succeed (setting variables or options).
+_SILENT_BUILTINS = {"export", "unset", "set", "history"}
+_STDERR_HIDDEN = re.compile(r"\s*(?:2>>?|&>)\s*/dev/null")
+
+
+def _silent_line(command):
+    """Every segment is a silent builtin, or `stty` setting a value (prints nothing)."""
+    for segment in _SPLIT.split(command.strip()):
+        base, args = _base_and_args(segment)
+        if base == "stty" and args and not {"-a", "-g", "size", "--all", "--save"} & set(args):
+            continue
+        if base not in _SILENT_BUILTINS:
+            return False
+    return True
 
 
 class _Probe:
@@ -168,7 +190,15 @@ class _Probe:
         if missing - sm._ABSENT_BINARIES:
             return "not_found", out
         if self.fallback:
-            return ("fixed_error" if out.strip() else "fallback_empty"), out
+            if out.strip():
+                return "fixed_error", out
+            if _silent_line(command):
+                return "correct_empty", out
+            # `iptables -L 2>/dev/null`: the fixed error exists but is hidden.
+            unhidden = _STDERR_HIDDEN.sub("", command)
+            if unhidden != command and self.classify(unhidden)[0] == "fixed_error":
+                return "correct_empty", out
+            return "fallback_empty", out
         if missing:
             return "not_installed", out
         return "handled", out
@@ -265,20 +295,23 @@ def main():
     for i, row in enumerate(rows, 1):
         row["id"] = f"cmd-{i:05d}"
 
-    os.makedirs(OUT_DIR, exist_ok=True)
-    with open(OUT_PATH, "w", encoding="utf-8", newline="\n") as f:
-        for row in rows:
-            f.write(json.dumps({k: row[k] for k in ("id", "command", "family", "reply", "chained", "unbalanced", "sources")},
-                               ensure_ascii=False) + "\n")
+    for row in rows:
+        # A line cut off mid-quote is a capture artifact, not something typed.
+        row["keep"] = row["reply"] in KEEP and not row["unbalanced"]
 
-    replies = Counter(r["reply"] for r in rows)
-    handled = [r for r in rows if r["reply"] == "handled"]
+    fields = ("id", "command", "family", "reply", "keep", "chained", "unbalanced", "sources")
+    kept = [r for r in rows if r["keep"]]
+    os.makedirs(OUT_DIR, exist_ok=True)
+    for path, subset in ((OUT_PATH, rows), (KEPT_PATH, kept)):
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            for row in subset:
+                f.write(json.dumps({k: row[k] for k in fields}, ensure_ascii=False) + "\n")
+
     print(f"{len(rows)} unique commands -> {OUT_PATH}")
-    for reply, n in replies.most_common():
-        print(f"  {reply:10} {n}")
-    print(f"kept (handled): {len(handled)} commands, {len({r['family'] for r in handled})} families, "
-          f"{sum(r['chained'] for r in handled)} chained, "
-          f"{sum(r['unbalanced'] for r in handled)} with unbalanced quotes")
+    for reply, n in Counter(r["reply"] for r in rows).most_common():
+        print(f"  {reply:15} {n}")
+    print(f"kept: {len(kept)} commands, {len({r['family'] for r in kept})} families, "
+          f"{sum(r['chained'] for r in kept)} chained -> {KEPT_PATH}")
 
 
 if __name__ == "__main__":

@@ -48,8 +48,14 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(self.reply("exit"), "handled")
         self.assertEqual(self.reply("nmap -sn 10.0.0.0/24"), "not_installed")
         self.assertEqual(self.reply("useradd -m hacker"), "fixed_error")
-        self.assertEqual(self.reply("export HISTFILE=/dev/null"), "fallback_empty")
+        self.assertEqual(self.reply("export HISTFILE=/dev/null"), "correct_empty")
+        self.assertEqual(self.reply("unset HISTFILE ; unset HISTSIZE"), "correct_empty")
+        self.assertEqual(self.reply("iptables -L 2>/dev/null"), "correct_empty")
+        self.assertEqual(self.reply("du -sh /usr"), "fallback_empty")
         self.assertEqual(self.reply("stty raw -echo; fg"), "not_found")
+
+    def test_keep_rule(self):
+        self.assertEqual(ec.KEEP, {"handled", "not_installed", "fixed_error", "correct_empty"})
 
 
 if __name__ == "__main__":
