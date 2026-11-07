@@ -1,0 +1,285 @@
+"""
+Phase 5.4 step 1: collect the candidate commands for the insight-model dataset.
+
+Sources (all already in the repo, CLAUDE.md "Commands to label"):
+    dataset_original  the 986-row dataset as first committed (git 0d7af38)
+    dataset           the current trimmed dataset_cleaned.json
+    code              every command key in the honeypot's dispatch tables
+    golden            tests/golden_outputs.json
+    playbook          tools/lab_playbooks.py
+    tester            ```bash blocks in testing/*.md
+
+Every command is run through the honeypot (state_manager.get_response, fresh
+session VFS) to see HOW it is answered: see REPLY_CLASSES. A fresh VFS means
+a command that depends on an earlier one (running a file downloaded before)
+is judged without that state.
+Malak's rule (2026-11-07): only commands the honeypot can really reply to go
+into the dataset. Which reply classes count is decided with her; the file
+keeps every command with its class so the filter is one line.
+
+Commands are deduplicated by the insight cache key (whitespace collapsed).
+`family` is a first, automatic guess (base command + subcommand or target
+file); it is reviewed together with the labels.
+
+Usage (from the repo root):
+    python tools/extract_commands.py
+Writes insight_data/candidates.jsonl (every command) and prints counts.
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from collections import Counter
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "Honeypot"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import state_manager as sm  # noqa: E402
+
+OUT_DIR = os.path.join(ROOT, "insight_data")
+OUT_PATH = os.path.join(OUT_DIR, "candidates.jsonl")
+ORIGINAL_DATASET_COMMIT = "0d7af38"
+
+
+def normalize(command):
+    """Same key as backend/insight_worker.normalize (the insight cache)."""
+    return " ".join(command.split())
+
+
+# ---------------------------------------------------------------- sources
+
+def _dataset_inputs(text):
+    return [row["input"] for row in json.loads(text) if isinstance(row.get("input"), str)]
+
+
+def from_original_dataset():
+    try:
+        text = subprocess.run(
+            ["git", "show", f"{ORIGINAL_DATASET_COMMIT}:dataset_cleaned.json"],
+            cwd=ROOT, capture_output=True, check=True, encoding="utf-8").stdout
+    except (OSError, subprocess.CalledProcessError):
+        print("warning: git history not available, original dataset skipped")
+        return []
+    return _dataset_inputs(text)
+
+
+def from_dataset():
+    with open(os.path.join(ROOT, "dataset_cleaned.json"), encoding="utf-8") as f:
+        return _dataset_inputs(f.read())
+
+
+def from_code():
+    cmds = set()
+    for table in (sm.COMMAND_MAP, sm.STATIC_RESPONSES, sm._PIPED_RESPONSES, sm._DYNAMIC_DISPATCH):
+        cmds.update(k for k in table if isinstance(k, str))
+    cmds.update(c for c in sm.DYNAMIC_COMMANDS if isinstance(c, str))
+    return sorted(cmds)
+
+
+def from_golden():
+    with open(os.path.join(ROOT, "tests", "golden_outputs.json"), encoding="utf-8") as f:
+        return list(json.load(f))
+
+
+def from_playbooks():
+    import lab_playbooks
+    return [c for p in lab_playbooks.PLAYBOOKS.values() for c in p["commands"]]
+
+
+_BASH_BLOCK = re.compile(r"```bash\n(.*?)```", re.S)
+
+
+def from_testers():
+    cmds = []
+    folder = os.path.join(ROOT, "testing")
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".md"):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                for block in _BASH_BLOCK.findall(f.read()):
+                    cmds.extend(line for line in block.splitlines() if line.strip())
+    return cmds
+
+
+SOURCES = {
+    "dataset_original": from_original_dataset,
+    "dataset": from_dataset,
+    "code": from_code,
+    "golden": from_golden,
+    "playbook": from_playbooks,
+    "tester": from_testers,
+}
+
+
+# ---------------------------------------------------------- reply class
+
+REPLY_CLASSES = (
+    "handled",          # a specific handler wrote the reply
+    "not_installed",    # "command not found" for a tool the persona deliberately lacks
+    "fixed_error",      # generic fallback, but a fixed real error (root-only tool, apt lock)
+    "not_found",        # "command not found" for anything else (gap or capture artifact)
+    "fallback_empty",   # generic fallback with empty output (often a gap)
+    "error",            # the honeypot raised an exception
+)
+# Handled by ssh_server.py before get_response is called.
+_SESSION_COMMANDS = {"exit", "logout", "quit"}
+
+
+class _Probe:
+    """Records which generic paths a command reaches."""
+
+    def __init__(self):
+        self.fallback = False
+        self.unknown = set()
+        self._fallback = sm._deterministic_fallback
+        self._saved = (sm._deterministic_fallback, sm._log_unknown_command, sm._log_net_request)
+
+        def fallback(cmdline, *a, **k):
+            self.fallback = True
+            return self._fallback(cmdline, *a, **k)
+
+        def unknown(cmdline, base, *a, **k):
+            # _deterministic_fallback logs too (with log_path); counted above.
+            if "log_path" not in k:
+                self.unknown.add(base)
+
+        sm._deterministic_fallback = fallback
+        sm._log_unknown_command = unknown
+        sm._log_net_request = lambda *a, **k: None
+
+    def close(self):
+        """Put the honeypot's own functions back."""
+        sm._deterministic_fallback, sm._log_unknown_command, sm._log_net_request = self._saved
+
+    def classify(self, command):
+        if command in _SESSION_COMMANDS:
+            return "handled", ""
+        self.fallback, self.unknown = False, set()
+        try:
+            out = sm.get_response(command, username="ubuntu", client_ip="10.0.0.5",
+                                  client_port=50000, vfs=sm.create_session_vfs())
+        except Exception as exc:          # a crash is not a reply
+            return "error", repr(exc)
+        # Static tables answer some absent tools themselves ("python --version").
+        missing = self.unknown | set(re.findall(r"(\S+): command not found", out))
+        if missing - sm._ABSENT_BINARIES:
+            return "not_found", out
+        if self.fallback:
+            return ("fixed_error" if out.strip() else "fallback_empty"), out
+        if missing:
+            return "not_installed", out
+        return "handled", out
+
+
+# -------------------------------------------------------------- family
+
+_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
+_WRAPPERS = {"sudo", "nohup", "time", "env", "nice", "timeout", "exec", "command", "builtin"}
+_SUBCOMMAND_TOOLS = {"systemctl", "service", "apt", "apt-get", "dpkg", "ip", "git", "docker",
+                     "crontab", "openssl", "journalctl", "ufw", "iptables", "useradd", "usermod",
+                     "passwd", "chattr", "history", "kill", "pkill", "tar", "ssh-keygen"}
+_FILE_TOOLS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "awk", "sed", "ls",
+               "stat", "file", "strings", "wc", "rm", "cp", "mv", "chmod", "chown", "touch",
+               "find", "echo", "base64", "shred", "truncate"}
+
+
+def _base_and_args(segment):
+    try:
+        tokens = shlex.split(segment)
+    except ValueError:
+        tokens = segment.split()
+    while tokens and (tokens[0] in _WRAPPERS or re.match(r"^\w+=", tokens[0])
+                      or (tokens[0].startswith("-") and len(tokens) > 1)):
+        tokens = tokens[1:]
+    if not tokens:
+        return "", []
+    return os.path.basename(tokens[0]), tokens[1:]
+
+
+def family(command):
+    """Best-effort family tag: base[:detail] per segment, joined with '+' for chains."""
+    parts = []
+    for segment in _SPLIT.split(command.strip()):
+        base, args = _base_and_args(segment)
+        if not base:
+            continue
+        positional = [a for a in args if not a.startswith("-")]
+        detail = ""
+        if base in _SUBCOMMAND_TOOLS and positional:
+            detail = positional[0]
+        elif base in _FILE_TOOLS:
+            paths = [a for a in positional if "/" in a or a.startswith(".") or a.startswith("~")]
+            if paths:
+                detail = paths[-1].rstrip("/")
+        tag = f"{base}:{detail}" if detail else base
+        if tag not in parts:
+            parts.append(tag)
+    return "+".join(parts[:4]) or "empty"
+
+
+def _unbalanced(command):
+    """True for lines cut off mid-quote (capture artifacts)."""
+    try:
+        shlex.split(command)
+    except ValueError:
+        return True
+    return False
+
+
+# ---------------------------------------------------------------- main
+
+# The dataset capture escaped quotes, $, * and redirections (`awk \'{print \$1}\'`,
+# `du -sh /\*`, `sed '/\^root/d'`); attackers type them unescaped.
+_CAPTURE_ESCAPE = re.compile(r"\\([$'\"*<>~@^_\[\]])")
+
+
+def clean(command):
+    return _CAPTURE_ESCAPE.sub(r"\1", command)
+
+
+def collect():
+    seen = {}
+    for source, fn in SOURCES.items():
+        for command in fn():
+            key = normalize(clean(command))
+            if not key:
+                continue
+            row = seen.setdefault(key, {"command": key, "sources": []})
+            if source not in row["sources"]:
+                row["sources"].append(source)
+    return list(seen.values())
+
+
+def main():
+    rows = collect()
+    probe = _Probe()
+    for row in rows:
+        row["reply"], _out = probe.classify(row["command"])
+        row["family"] = family(row["command"])
+        row["chained"] = bool(_SPLIT.search(row["command"]))
+        row["unbalanced"] = _unbalanced(row["command"])
+    rows.sort(key=lambda r: (REPLY_CLASSES.index(r["reply"]), r["family"], r["command"]))
+    for i, row in enumerate(rows, 1):
+        row["id"] = f"cmd-{i:05d}"
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    with open(OUT_PATH, "w", encoding="utf-8", newline="\n") as f:
+        for row in rows:
+            f.write(json.dumps({k: row[k] for k in ("id", "command", "family", "reply", "chained", "unbalanced", "sources")},
+                               ensure_ascii=False) + "\n")
+
+    replies = Counter(r["reply"] for r in rows)
+    handled = [r for r in rows if r["reply"] == "handled"]
+    print(f"{len(rows)} unique commands -> {OUT_PATH}")
+    for reply, n in replies.most_common():
+        print(f"  {reply:10} {n}")
+    print(f"kept (handled): {len(handled)} commands, {len({r['family'] for r in handled})} families, "
+          f"{sum(r['chained'] for r in handled)} chained, "
+          f"{sum(r['unbalanced'] for r in handled)} with unbalanced quotes")
+
+
+if __name__ == "__main__":
+    main()
