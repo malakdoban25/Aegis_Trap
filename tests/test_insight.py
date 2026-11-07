@@ -136,6 +136,28 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(len(schema.STAGES), 13)
 
 
+class SystemPromptTests(unittest.TestCase):
+    # The prompt is in every training row: an edit after labeling silently
+    # invalidates the dataset. Change the hash only together with PROMPT_VERSION.
+    FROZEN = {1: "3535a92a0bdc836f9da56ea0c39c0a45afa29c9fbc1fea10aa027497d9ea7af3"}
+
+    def test_frozen(self):
+        import hashlib
+        digest = hashlib.sha256(schema.SYSTEM_PROMPT.encode()).hexdigest()
+        self.assertEqual(digest, self.FROZEN.get(schema.PROMPT_VERSION),
+                         "SYSTEM_PROMPT changed: bump PROMPT_VERSION and relabel")
+
+    def test_matches_schema(self):
+        prompt = schema.SYSTEM_PROMPT
+        for stage in schema.STAGES:
+            self.assertIn(f"\n  {stage} (", prompt)
+        for danger in schema.DANGERS:
+            self.assertIn(f"\n  {danger} (", prompt)
+        positions = [prompt.index(f"\n- {key}") for key in schema.KEYS]
+        self.assertEqual(positions, sorted(positions))
+        self.assertTrue(prompt.isascii())
+
+
 def store_command(conn, sid, seq, command):
     db.store_event(conn, {"type": "command", "session_id": sid, "seq": seq,
                           "timestamp": f"2026-11-05T10:00:{seq:02d}", "command": command})
