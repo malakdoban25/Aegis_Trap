@@ -112,3 +112,11 @@ Found by `tools/extract_commands.py` (Phase 5.4). Rule (Malak, 2026-11-08): the 
 | 7.4 | **Low.** `bash -c "invalid syntax here"` answers `bash: invalid: command not found`. | bash 5.1 prints `bash: line 1: invalid: command not found` for `-c` strings. | `bash -c` handling. |
 | 7.5 | **Low.** `stty raw -echo; fg` answers `bash: line 1: fg: command not found`. | `fg` is a builtin: `bash: fg: current: no such job`. | Builtin table. |
 | 7.6 | **Note (capture artifacts, not fixes).** `grep root <`, `netstat >`, `df -h >>`, the cut-off `awk -F: '$7 != … {print`, and the `for i in $(seq 1 254); do ping …` line missing its `done` come from the dataset capture, not from attackers. | Malformed lines. | Nothing; they stay out. |
+
+## 8. Found while preparing the supervisor demo (2026-11-09)
+
+| # | Issue | Why it is wrong | Fix would touch |
+|---|---|---|---|
+| 8.1 | **Medium.** `find / -perm -4000` (and `find /usr/bin -perm -4000`) prints nothing. | A stock Ubuntu 22.04 server has SUID binaries (`/usr/bin/sudo`, `su`, `passwd`, `mount`, `umount`, `chsh`, `chfn`, `gpasswd`, `newgrp`, `pkexec`, …) [verify the exact list on the instance]. Empty output is a common privilege-escalation check, so this is an easy fingerprint. | VFS file modes for the seeded binaries, or the `find -perm` handler. |
+| 8.2 | **Low.** `cd /root` answers `-bash: cd: /root/: Permission denied`; `ls /root` answers `ls: cannot open directory '/root/': Permission denied`. | Real bash/ls echo the path as typed: `/root`, no trailing slash. | Path shown in the `cd`/`ls` permission errors. |
+| 8.3 | **Note.** `wget`/`curl` "download" an empty file (`Length: 0`, 0-byte file). | The sandbox downloader is postponed, so no content is fetched. `cat` of a downloaded script prints nothing, unlike a real download. | The postponed downloader. |
