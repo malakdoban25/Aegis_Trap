@@ -1,6 +1,6 @@
 # Aegis-Trap Roadmap
 
-Status snapshot: 2026-10-24 (Phases 1–3 updated 2026-10-27). Hard deadline: discussion Jan/Feb 2027 (~13 weeks).
+Status snapshot: 2026-10-24 (Phases 1–3 updated 2026-10-27; Phase 3 and 5.4 updated 2026-11-10). Hard deadline: discussion Jan/Feb 2027 (~13 weeks).
 Items marked **[Qn]** wait on a decision (questions at the end). Everything else can start now.
 
 Ordering principle: get a thin **end-to-end slice** working early (honeypot → live events → stub insights → dashboard → report), then deepen each part. The insight model is the biggest schedule risk, so the rest of the pipeline must not wait for it.
@@ -57,6 +57,15 @@ Measured today (script: `coverage.py`, to move into `tools/`): **922 of 986 inpu
 
 Status 2026-11-04 (commit `7933222`): every family in the trimmed 395-row dataset has a handler; rows reaching the fallback fell from 394 to 6. Framework: `Honeypot/sys_tools.py` (redirections, pipes, exit status, `$(...)`, `for` loops). Open items, persona gaps and old-command bugs found on the way: `PERSONA_ISSUES.md`.
 
+Deepening beyond the dataset (2026-11-10, branch `deterministic-commands`). Goal: attacker commands that a stock Ubuntu 22.04 server answers must not give "command not found" or a wrong reply. Each batch has tests and a `PERSONA_ISSUES.md` section:
+
+- [x] Shell builtins and background jobs (`4a7712e`, section 9): every bash builtin, `test`/`[`/`[[`, `cmd &` with job table and "Done" notices, `kill %N`, `$((…))`/`let`, alias expansion, `echo` options.
+- [x] Control flow (`d3a80a9`, section 10): `if`/`while`/`until`/`for`/`case`/`{}`/`()`/functions in `Honeypot/compound.py`; bash's `> ` prompt for unfinished lines in `ssh_server.py`; `${…}` operators; unset variables expand to nothing; nothing expanded inside `'…'`.
+- [x] Attacker tools (`35eecd0`, section 11): `chattr`/`lsattr`, `killall`, `ssh-keygen` (all prompts), `screen`, `tmux`, `dd`, `mkfifo`, `base32`, `chpasswd`, `setsid`, `ssh-copy-id`; programs can ask several echoed or hidden questions (`LINE_SENTINEL`, `state_manager.answer_prompt`); interactive `read` waits for a line.
+- [x] Section 12 fixes (`2cc8a29`): real symlinks (`ln`), `ps --sort`, rsyslogd in every process view (persona change, Malak's request), `/proc/*/cgroup`, `/tmp` modes, well-formed seeded SSH keys; plus `id USER`, `rm -rf /` failsafe, `nc -e`, `$(…)` errors shown on the terminal (`5ed76f6`).
+- [ ] Open: 12.10 CPU model contradiction (E5-2686 v4 vs Platinum 8259CL), 12.11–12.14 (`..` mode, `known_hosts`, banner process count, missing daemons in `ps`), background jobs and screen/tmux sessions missing from `ps` (9.2, 11.3), here-docs and arrays (10.3).
+- [ ] Verify on a real 22.04 box: `screen`/`tmux` installed (11.1), `umask` 0022 vs 0002 (9.3), the `[verify]` texts in sections 9–11.
+
 Method:
 1. Group inputs by base command; rank by frequency × attacker value (download, recon, persistence, privilege-escalation commands first).
 2. No re-capture (Malak, 2026-10-31): implement each family from the existing dataset outputs.
@@ -80,7 +89,7 @@ Spec: CLAUDE.md "Insight model (analyzer)" (Malak's analyzer spec, decided 2026-
 - [x] **5.1 Freeze the spec** (2026-11-05): schema, enums, labeling rules, stealth vs defense-impairment and danger tie-breaks, row format, evaluation plan → CLAUDE.md.
 - [x] **5.2 Code-only insight worker** (2026-11-05): `backend/insight_worker.py` (thread, rowid order, never blocks `/events`), `iocs.py` (regex + inline base64), `insight_schema.py` (schema, validator, fallback), `insight_model.py` (empty slot), `insight_cache` table, session summary from stored rows, live `insight` SSE event; dashboard shows IOCs + summary, model fields "pending". Tests: `tests/test_insight.py`.
 - [ ] **5.3 Inference test** (week 2): Qwen3.5-0.8B and 2B GGUF on the laptop CPU with the fixed system prompt, schema-constrained decoding, thinking off; ~50 commands; measure latency and valid-JSON rate. Picks the model size and the EC2 instance size (≥ 4 GB RAM, e.g. t3.medium; not free tier).
-- [ ] **5.4 Dataset** (weeks 2–5): extract commands already in the repo (dataset `input`s, commands the deterministic code handles, golden test commands); dedupe, tag family, cap per family/tactic; large model labels with the fixed prompt (`SYSTEM_PROMPT` v1 in `backend/insight_schema.py`, approved 2026-11-07) and rules; Claude reviews every entry; validate every row in code; split by family; freeze the test set before training. More sources (Atomic Red Team, GTFOBins, generated fill, injection/obfuscation set) only if needed.
+- [ ] **5.4 Dataset** (weeks 2–5). Progress: `tools/extract_commands.py` → `insight_data/commands.jsonl`, 1,297 kept commands (2026-11-10; was 1,189 on 2026-11-08). New source `insight_data/curated_commands.txt`: 132 synthetic attacker one-liners written by Claude (RFC 5737/.example addresses only, every reply reviewed), to cover persistence, stealth, defense impairment, C2, lateral movement and exfiltration. They are not captured data: say so in the report. Next: labeling. Plan: extract commands already in the repo (dataset `input`s, commands the deterministic code handles, golden test commands); dedupe, tag family, cap per family/tactic; large model labels with the fixed prompt (`SYSTEM_PROMPT` v1 in `backend/insight_schema.py`, approved 2026-11-07) and rules; Claude reviews every entry; validate every row in code; split by family; freeze the test set before training. More sources (Atomic Red Team, GTFOBins, generated fill, injection/obfuscation set) only if needed.
 - [ ] **5.5 Baseline evaluation** (week 5): untouched base model on the test set: valid-JSON rate, stage accuracy/macro-F1, danger accuracy, injection pass rate, latency.
 - [ ] **5.6 Fine-tuning** (weeks 6–7): Unsloth bf16 LoRA on free Colab/Kaggle, `transformers` v5, loss on assistant reply only, thinking off; export GGUF; check the inference chat template matches training. 2–3 runs max.
 - [ ] **5.7 Integration and final evaluation** (weeks 8–9): plug the GGUF into the 5.2 slot; fine-tuned vs base on the same test set; prompt-injection tests (instructions inside commands, fake JSON, long inputs); latency on the target instance; results chapter.
@@ -114,7 +123,7 @@ Stack (2026-10-28): plain HTML/CSS/JS in `backend/static/`, served by the backen
 ## Phase 9 — Evaluation, documentation, defense prep (weeks 10–13)
 
 - [ ] Experiments: fingerprinting checks before/after Phase 1, fallback rate, insight model metrics, end-to-end latency, report quality.
-- [ ] Academic report chapters, decision log, honest limitations (Paramiko algorithm gaps, simulated network, lab-only data).
+- [ ] Academic report chapters, decision log, honest limitations (Paramiko algorithm gaps, simulated network, lab-only data, synthetic curated commands in the insight dataset, bounded loops/fork bombs end in a "waiting" terminal).
 - [ ] Committee Q&A prep and a recorded demo as backup.
 
 ## Phase 10 — Stretch: public internet exposure (only if time allows)
