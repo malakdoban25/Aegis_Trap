@@ -163,7 +163,7 @@ Added (`Honeypot/attacker_tools.py`): `chattr`/`lsattr`, `killall`, `ssh-keygen`
 | 11.1 | **High [verify].** These tools are assumed installed on a stock 22.04 EC2 image: `chattr`/`lsattr` (e2fsprogs), `killall` (psmisc; `pstree` is already emulated), `ssh-keygen`/`ssh-keyscan`/`ssh-copy-id` (openssh-client), `chpasswd` (passwd), `setsid` (util-linux), `dd`/`mkfifo`/`mknod`/`base32` (coreutils), `screen`, `tmux`. The first groups are essential packages; `screen` and `tmux` are the least certain. Check: `for c in chattr killall ssh-keygen chpasswd screen tmux; do command -v $c \|\| echo MISSING $c; done`. | A tool that answers but is missing on the real image is a fingerprint. | Move any missing tool to `_ABSENT_BINARIES`. |
 | 11.2 | **Medium [verify].** Unverified texts: `chattr` usage line, `chpasswd` non-root error, `killall` usage/`-l`/`-V`, `screen -v` and the `screen -ls` date format, `ssh-keygen -l` errors, `setsid` usage, dd's float digits. | Written from knowledge of the tools, not captured. | `attacker_tools.py` strings marked `[verify]`. |
 | 11.3 | **Medium.** Killed processes stay in `ps`; screen/tmux sessions and their commands do not appear in `ps`. | Same table limit as 9.2. | `_procs_for` reading the session tables. |
-| 11.4 | **Medium.** The persona's `~/.ssh/authorized_keys` and `id_rsa.pub` are not valid keys: `ssh-keygen -l -f ~/.ssh/authorized_keys` reports a 1928-bit RSA key. | The seeded base64 is invented text. A real key is 2048/3072/4096 bits. | VFS seed content (replace with a generated, well-formed public key). |
+| 11.4 | **Fixed 2026-11-10** (see 12.8). **Medium.** The persona's `~/.ssh/authorized_keys` and `id_rsa.pub` are not valid keys: `ssh-keygen -l -f ~/.ssh/authorized_keys` reports a 1928-bit RSA key. | The seeded base64 is invented text. A real key is 2048/3072/4096 bits. | VFS seed content (replace with a generated, well-formed public key). |
 | 11.5 | **Low.** `dd` stores at most 1 MB in a VFS file, so `ls -l` shows 1048576 for a 10 MB write. | Memory bound per session. | A size field in the VFS separate from content. |
 | 11.6 | **Low.** `chattr +i` as root is stored and shown by `lsattr`, but `rm`/`mv`/`>` on that file still succeed. | Real ext4 refuses with "Operation not permitted". Root shells are rare here (the persona user is `ubuntu`). | `vfs.do_rm`, `do_mv`, `write_file` checking `vfs.file_attrs`. |
 | 11.7 | **Low.** `screen -r`/`tmux attach` to an existing session and plain `screen`/`tmux` keep the same prompt. | The real tools redraw the terminal (tmux adds a status bar). | A drawn window, out of scope. |
@@ -180,13 +180,25 @@ Removed from the curated list because the reply is still wrong (fix the cause, t
 
 | # | Command | Why the reply is wrong | Fix would touch |
 |---|---|---|---|
-| 12.1 | **Medium.** `ps aux --sort=-%cpu \| head -5` | Answers `error: unknown gnu long option`; procps supports `--sort`. | `ps` option parser. |
-| 12.2 | **Medium.** `cat /proc/1/cgroup` | Answers "No such file or directory"; a real 22.04 host prints `0::/init.scope`. Attackers use it to detect containers. | `/proc` persona files. |
-| 12.3 | **Medium.** `ln -sf /dev/null ~/.bash_history` (any `ln`) | `ln` always answers "Operation not permitted" (`vfs.do_ln` is a stub); real `ln` succeeds silently. Common history-hiding trick. | Links in the VFS (`ls -l` would also need `-> target`). |
-| 12.4 | **Medium.** `killall -9 rsyslogd` | Answers "no process found"; a real 22.04 server runs `rsyslogd` (user syslog). Same gap as the missing ps rows in CLAUDE.md. | `_PROCS` (add rsyslogd, and the other missing daemons). |
-| 12.5 | **Low.** `mkdir /tmp/.ICE-unix/.x` | Permission denied, because the VFS gives `/tmp/.ICE-unix` mode `drwxr-xr-x`; real is `drwxrwxrwt`. | VFS `/tmp` seed modes. |
-| 12.6 | **Low.** `echo 0 > /proc/sys/kernel/nmi_watchdog` | Answers "No such file or directory"; the file exists, so a non-root user gets "Permission denied". | `/proc/sys` entries. |
+| 12.1 | **Fixed 2026-11-10.** **Medium.** `ps aux --sort=-%cpu \| head -5` | Answers `error: unknown gnu long option`; procps supports `--sort`. | `ps` option parser. |
+| 12.2 | **Fixed 2026-11-10** (also `/proc/self/cgroup`). **Medium.** `cat /proc/1/cgroup` | Answers "No such file or directory"; a real 22.04 host prints `0::/init.scope`. Attackers use it to detect containers. | `/proc` persona files. |
+| 12.3 | **Fixed 2026-11-10** (symlinks stored in the VFS; reads, writes, `ls -l`, `[ -L ]`, `rm` follow them; a hard link is a copy). **Medium.** `ln -sf /dev/null ~/.bash_history` (any `ln`) | `ln` always answers "Operation not permitted" (`vfs.do_ln` is a stub); real `ln` succeeds silently. Common history-hiding trick. | Links in the VFS (`ls -l` would also need `-> target`). |
+| 12.4 | **Fixed 2026-11-10** (rsyslogd only; the other missing daemons remain). **Medium.** `killall -9 rsyslogd` | Answers "no process found"; a real 22.04 server runs `rsyslogd` (user syslog). Same gap as the missing ps rows in CLAUDE.md. | `_PROCS` (add rsyslogd, and the other missing daemons). |
+| 12.5 | **Fixed 2026-11-10** (X11 dirs 1777, private tmp dirs 0700). **Low.** `mkdir /tmp/.ICE-unix/.x` | Permission denied, because the VFS gives `/tmp/.ICE-unix` mode `drwxr-xr-x`; real is `drwxrwxrwt`. | VFS `/tmp` seed modes. |
+| 12.6 | **Fixed 2026-11-10** (writes to `/proc/sys/*` and `/sys/*` need root). **Low.** `echo 0 > /proc/sys/kernel/nmi_watchdog` | Answers "No such file or directory"; the file exists, so a non-root user gets "Permission denied". | `/proc/sys` entries. |
 | 12.7 | **Low.** `find / -writable -type d 2>/dev/null \| head`, `find / -perm -4000 …` | The VFS tree is much smaller than a real one (and has no SUID bits, see 2.1). | VFS seed. |
-| 12.8 | **Low.** `ssh-keygen -l -f ~/.ssh/authorized_keys` | Reports a 1928-bit key (11.4). | VFS seed key. |
+| 12.8 | **Fixed 2026-11-10.** **Low.** `ssh-keygen -l -f ~/.ssh/authorized_keys` | Reports a 1928-bit key (11.4). | VFS seed key. |
 | 12.9 | **Note.** `curl -F … http://…/up`, verbose `wget …` then running the file, `curl -o … && ./file`, `printf 'id\n' \| sh`, `rm -rf --no-preserve-root /`, `shutdown -h now` | The reply depends on downloaded content or on running piped code (never done, 8.3), or is not modelled (`--no-preserve-root` walk, `shutdown`). | — |
+
+### 12b. Notes from fixing section 12 (2026-11-10)
+
+Persona changes made at Malak's request (they override the earlier "log, don't change" rule for these items): rsyslogd (pid 384, user syslog) is now in `ps`/`pgrep`/`killall`/`pstree`/`top`/`systemctl`, and `service --status-all` shows `[ + ]  rsyslog` (the capture showed `[ - ]`, together with `[ - ]  dbus`, which a stock 22.04 server never shows; the capture machine was likely not a stock server). The seeded `authorized_keys` (RSA 2048) and `id_rsa`/`id_rsa.pub` (RSA 3072) are generated from a fixed seed by `Honeypot/ssh_keys.py`, so they are the same in every session. `/tmp/.ICE-unix` etc. are 1777 and `systemd-private-*`/`snap-private-tmp` are 0700, so `find /tmp` as ubuntu now prints "Permission denied" for those, as on a real box. Curated lines 12.1–12.6 and 12.8 are back in the list (kept commands 1,290 → 1,297).
+
+| # | Issue | Why it is wrong | Fix would touch |
+|---|---|---|---|
+| 12.10 | **Medium.** `cat /proc/cpuinfo \| grep name \| head -n 1 \| awk …` answers "Intel(R) Xeon(R) CPU E5-2686 v4", while `lscpu` and `/proc/cpuinfo` say "Platinum 8259CL". | Two CPU models in one persona (one canned reply in `STATIC_RESPONSES`). | That table entry. |
+| 12.11 | **Low.** `ls -la /tmp/.ICE-unix` shows `..` as `drwxr-xr-x`. | `..` there is `/tmp` (`drwxrwxrwt`). The `..` row uses a default mode. | `vfs.do_ls` `..` row. |
+| 12.12 | **Low.** `~/.ssh/known_hosts` entries are invented base64 (like the old keys). | `ssh-keygen -l -f ~/.ssh/known_hosts` would show odd sizes. | Generate them with `ssh_keys.py`. |
+| 12.13 | **Low.** The login banner says `Processes: 14`; `top` now counts 16 tasks. | Banner number is fixed text. | `ssh_server.py` banner (count from the persona table). |
+| 12.14 | **Medium.** Still missing from `ps`: snapd, amazon-ssm-agent, systemd-networkd, systemd-logind, dbus; timesyncd instead of chronyd. | Same gap as recorded in CLAUDE.md. | `_PROCS`, the ps tables, `_UNITS`. |
 

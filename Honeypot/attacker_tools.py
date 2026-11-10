@@ -21,6 +21,7 @@ from datetime import datetime
 
 import persona_clock
 import shell_builtins
+import ssh_keys
 import text_filters
 import text_tools
 from sys_tools import (R, HANG_SENTINEL, LINE_SENTINEL, handler, usage_err, abspath, exists,
@@ -166,40 +167,12 @@ def lsattr(argv, ctx, stdin):
 
 # ── ssh-keygen ───────────────────────────────────────────────────────────
 
-def _ssh_string(b: bytes) -> bytes:
-    return struct.pack(">I", len(b)) + b
-
-
-def _mpint(b: bytes) -> bytes:
-    if b and b[0] & 0x80:
-        b = b"\x00" + b
-    return _ssh_string(b)
-
-
 def _new_key(ktype: str, bits: int):
-    """(public blob, ssh type name, display type) with random key material."""
-    if ktype == "rsa":
-        n = bytearray(os.urandom(bits // 8))
-        n[0] |= 0x80
-        n[-1] |= 1
-        return _ssh_string(b"ssh-rsa") + _mpint(b"\x01\x00\x01") + _mpint(bytes(n)), "ssh-rsa", "RSA"
-    if ktype == "ed25519":
-        return _ssh_string(b"ssh-ed25519") + _ssh_string(os.urandom(32)), "ssh-ed25519", "ED25519"
-    curve = {256: "nistp256", 384: "nistp384", 521: "nistp521"}[bits]
-    plen = {256: 65, 384: 97, 521: 133}[bits]
-    point = b"\x04" + os.urandom(plen - 1)
-    name = f"ecdsa-sha2-{curve}"
-    return _ssh_string(name.encode()) + _ssh_string(curve.encode()) + _ssh_string(point), name, "ECDSA"
+    return ssh_keys.public_blob(ktype, bits, os.urandom)
 
 
 def _private_pem(blob: bytes, comment: str, ktype: str, bits: int) -> str:
-    body = (b"openssh-key-v1\x00" + _ssh_string(b"none") + _ssh_string(b"none") + _ssh_string(b"")
-            + struct.pack(">I", 1) + _ssh_string(blob))
-    secret = {"rsa": bits // 8 * 4 + 40, "ed25519": 120, "ecdsa": bits // 8 * 3 + 40}[ktype]
-    body += _ssh_string(os.urandom(secret) + comment.encode())
-    enc = base64.b64encode(body).decode()
-    lines = [enc[k:k + 70] for k in range(0, len(enc), 70)]
-    return "-----BEGIN OPENSSH PRIVATE KEY-----\n" + "\n".join(lines) + "\n-----END OPENSSH PRIVATE KEY-----"
+    return ssh_keys.private_pem(blob, comment, ktype, bits, os.urandom)
 
 
 def fingerprint(blob: bytes, md5: bool = False) -> str:

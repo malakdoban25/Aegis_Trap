@@ -61,6 +61,9 @@ class FileSource:
         d, name, _ = self.vfs._resolve_file(path)
         if d is None or name not in d.files:
             return None, ENOENT
+        if name in getattr(d, "link_targets", {}):
+            text = self.vfs.read_link_target(d, name, path)
+            return (None, ENOENT) if text is None else (text, None)
         return d.contents.get(name, ""), None
 
     def walk(self, path: str):

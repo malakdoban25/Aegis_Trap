@@ -28,7 +28,7 @@ class Top(Base):
         lines = self.run_cmd("top -bn1").split("\n")
         self.assertTrue(lines[0].startswith("top - "))
         self.assertIn("load average: 0.00, 0.01, 0.05", lines[0])
-        self.assertEqual(lines[1], "Tasks:  15 total,   1 running,  14 sleeping,   0 stopped,   0 zombie")
+        self.assertEqual(lines[1], "Tasks:  16 total,   1 running,  15 sleeping,   0 stopped,   0 zombie")
         self.assertEqual(lines[3], "MiB Mem :   1910.5 total,    892.6 free,    210.3 used,    807.7 buff/cache")
         self.assertEqual(lines[4], "MiB Swap:      0.0 total,      0.0 free,      0.0 used.   1526.2 avail Mem ")
         self.assertEqual(lines[6], HEADER)

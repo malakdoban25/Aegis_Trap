@@ -643,22 +643,77 @@ _PS_FIELDS = {
 
 
 def _ps_value(d, f):
-    return {"pid": d["pid"], "ppid": d["ppid"], "user": d["user"], "uid": "1000" if d["user"] not in
-            ("root", "systemd+") else ("0" if d["user"] == "root" else "101"),
+    return {"pid": d["pid"], "ppid": d["ppid"], "user": d["user"],
+            "uid": {"root": "0", "systemd+": "101", "syslog": "104"}.get(d["user"], "1000"),
             "comm": _comm(d["cmd"]), "cmd": d["cmd"], "args": d["cmd"], "command": d["cmd"],
             "%cpu": d["cpu"], "pcpu": d["cpu"], "%mem": d["mem"], "pmem": d["mem"], "tty": d["tty"],
             "stat": d["stat"], "rss": d["rss"], "vsz": d["vsz"], "start": d["start"],
             "time": "00:" + d["time"].zfill(5), "etime": "00:00", "nice": "0"}[f]
 
 
+_SORT_KEYS = {
+    "pid": ("pid", int), "ppid": ("ppid", int), "user": ("user", str), "euser": ("user", str),
+    "%cpu": ("cpu", float), "pcpu": ("cpu", float), "%mem": ("mem", float), "pmem": ("mem", float),
+    "rss": ("rss", int), "rssize": ("rss", int), "vsz": ("vsz", int), "vsize": ("vsz", int),
+    "comm": ("cmd", str), "cmd": ("cmd", str), "args": ("cmd", str), "command": ("cmd", str),
+    "start_time": ("start", str), "time": ("time", str), "cputime": ("time", str), "tty": ("tty", str),
+}
+
+
+def _ps_sorted(argv, ctx, stdin, spec, rest):
+    """ps ... --sort KEYS: the normal output, rows reordered (stable, PID order on ties)."""
+    keys = []
+    for k in spec.split(","):
+        k = k.strip()
+        desc = k.startswith("-")
+        name = k.lstrip("+-").lower()
+        if name not in _SORT_KEYS:
+            return R(err="error: unknown sort specifier" + _PS_USAGE, status=1)  # [verify]
+        keys.append((desc,) + _SORT_KEYS[name])
+    res = ps(["ps"] + rest, ctx, stdin)
+    if res is None or res.status or not res.out:
+        return res
+    lines = res.out.split("\n")
+    head = lines[0].split()
+    if "PID" not in head:
+        return res
+    col = head.index("PID")
+    rows = {d["pid"]: d for d in _ps_rows(ctx, " ".join(argv))}
+
+    def val(line, field, conv):
+        parts = line.split()
+        d = rows.get(parts[col] if len(parts) > col else "")
+        try:
+            return conv(d[field]) if d else (conv(0) if conv is not str else "")
+        except (ValueError, KeyError):
+            return conv(0) if conv is not str else ""
+    body = lines[1:]
+    for desc, field, conv in reversed(keys):
+        body = sorted(body, key=lambda ln: val(ln, field, conv), reverse=desc)
+    out = "\n".join([lines[0]] + body).replace(" ".join(["ps"] + rest), " ".join(argv))
+    return R(out=out)
+
+
 @handler("ps")
 def ps(argv, ctx, stdin):
     cmd = " ".join(argv)
     args = argv[1:]
+    spec, rest, i = None, [], 0
+    while i < len(args):
+        if args[i].startswith("--sort="):
+            spec = args[i].split("=", 1)[1]
+        elif args[i] == "--sort" and i + 1 < len(args):
+            spec = args[i + 1]
+            i += 1
+        else:
+            rest.append(args[i])
+        i += 1
+    if spec is not None:
+        return _ps_sorted(argv, ctx, stdin, spec, rest)
     for a in args:
         if a == "-":
             return R(err="error: garbage option" + _PS_USAGE, status=1)  # [real]
-        if a.startswith("--") and a not in ("--forest", "--no-headers", "--sort", "-o", "--user"):
+        if a.startswith("--") and a.split("=")[0] not in ("--forest", "--no-headers", "--sort", "-o", "--user"):
             return R(err="error: unknown gnu long option" + _PS_USAGE, status=1)  # [real]
     fields = None
     # -o may be glued to other SysV letters (-eo pid,cmd)

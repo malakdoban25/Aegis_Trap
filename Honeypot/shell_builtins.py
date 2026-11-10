@@ -1288,8 +1288,14 @@ def _file_test(ctx, op: str, path: str) -> bool:
         return is_d
     if op == "c":
         return full in _CHAR_DEVICES
-    if op in ("b", "p", "S", "L", "h", "k", "u", "g"):
-        return False      # [verify] no symlinks, sockets or special bits modelled
+    if op in ("L", "h"):
+        return ctx.vfs.link_of(full) is not None
+    if op == "p":
+        found_p = ctx.vfs.lookup(full)
+        return bool(found_p and found_p[0] is not None and
+                    found_p[0].file_modes.get(found_p[1], "").startswith("p"))
+    if op in ("b", "S", "k", "u", "g"):
+        return False      # [verify] no sockets or special bits modelled
     if not exists:
         return False
     if op == "s":

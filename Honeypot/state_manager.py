@@ -908,6 +908,8 @@ x86_Thread_features_locked:""",
     'proc_sys_kernel_ostype': 'Linux',
     'proc_sys_kernel_version': '#49~22.04.1-Ubuntu SMP Mon Feb  2 16:17:58 UTC 2026',
     'proc_sys_lsm': 'Permission denied',
+    'proc_1_cgroup': '0::/init.scope',                                   # cgroup v2 host  [derived]
+    'proc_self_cgroup': '0::/user.slice/user-1000.slice/session-2.scope',  # XDG_SESSION_ID=2  [derived]
     'proc_version': 'Linux version 6.8.0-1046-aws (buildd@lcy02-amd64-034) (x86_64-linux-gnu-gcc-12 (Ubuntu 12.3.0-1ubuntu1~22.04.2) 12.3.0, GNU ld (GNU Binutils for Ubuntu) 2.38) #49~22.04.1-Ubuntu SMP Mon Feb  2 16:17:58 UTC 2026',
     'sestatus': 'sestatus: command not found',
     'sudo_V': 'Sudo version 1.9.9\nSudoers policy plugin version 1.9.9\nSudoers file grammar version 48\nSudoers I/O plugin version 1.9.9\nSudoers audit plugin version 1.9.9',
@@ -1543,6 +1545,7 @@ def _fmt_ps_aux(username):
         f"systemd+     234  0.0  0.1  90168  6076 ?        Ssl  {boot_str}   0:04 /lib/systemd/systemd-timesyncd\n"
         f"root         376  0.0  0.1  15420  7236 ?        Ss   {boot_str}   0:00 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\n"
         f"root         382  0.0  0.0   6816  3020 ?        Ss   {boot_str}   0:01 /usr/sbin/cron -f -P\n"
+        f"syslog       384  0.0  0.3 222400  5868 ?        Ssl  {boot_str}   0:03 /usr/sbin/rsyslogd -n -iNONE\n"
         f"root         388  0.0  0.0   5600  1720 tty1     Ss+  {boot_str}   0:00 /sbin/agetty -o -p -- \\u --noclear tty1 linux\n"
         f"systemd+     401  0.0  0.3  25528 12340 ?        Ss   {boot_str}   0:02 /lib/systemd/systemd-resolved\n"
         f"root         501  0.0  0.2  16796  9460 ?        Ss   {login_str}   0:00 sshd: {username} [priv]\n"
@@ -1569,6 +1572,7 @@ def _fmt_ps_ef(username):
         f"systemd+     234       1  0 {boot_str} ?        00:00:04 /lib/systemd/systemd-timesyncd\n"
         f"root         376       1  0 {boot_str} ?        00:00:00 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\n"
         f"root         382       1  0 {boot_str} ?        00:00:01 /usr/sbin/cron -f -P\n"
+        f"syslog       384       1  0 {boot_str} ?        00:00:03 /usr/sbin/rsyslogd -n -iNONE\n"
         f"root         388       1  0 {boot_str} tty1     00:00:00 /sbin/agetty -o -p -- \\u --noclear tty1 linux\n"
         f"systemd+     401       1  0 {boot_str} ?        00:00:02 /lib/systemd/systemd-resolved\n"
         f"root         501     376  0 {login_str} ?        00:00:00 sshd: {username} [priv]\n"
@@ -1607,6 +1611,7 @@ def _fmt_ps_forest(username):
         f"{username:<8s}     539  0.0  0.1   8392  5248 pts/0    Ss   {login_str}   0:00  |           \\_ -bash\n"
         f"{username:<8s}     612  0.0  0.0  10072  3312 pts/0    R+   {login_str}   0:00  |               \\_ ps aux --forest\n"
         f"root         382  0.0  0.0   6816  3020 ?        Ss   {boot_str}   0:01  \\_ /usr/sbin/cron -f -P\n"
+        f"syslog       384  0.0  0.3 222400  5868 ?        Ssl  {boot_str}   0:03  \\_ /usr/sbin/rsyslogd -n -iNONE\n"
         f"root         388  0.0  0.0   5600  1720 tty1     Ss+  {boot_str}   0:00  \\_ /sbin/agetty -o -p -- \\u --noclear tty1 linux\n"
         f"systemd+     401  0.0  0.3  25528 12340 ?        Ss   {boot_str}   0:02  \\_ /lib/systemd/systemd-resolved"
     )
@@ -1617,6 +1622,7 @@ def _fmt_pstree():
     return (
         "systemd-+-agetty\n"
         "        |-cron\n"
+        "        |-rsyslogd---3*[{rsyslogd}]\n"
         "        |-sshd---sshd---sshd---bash---pstree\n"
         "        |-systemd-journal\n"
         "        |-systemd-resolve\n"
@@ -1638,6 +1644,7 @@ _PROCS = [
     (234, "systemd-timesync", "systemd-timesyn", "/lib/systemd/systemd-timesyncd"),
     (376, "root", "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"),
     (382, "root", "cron", "/usr/sbin/cron -f -P"),
+    (384, "syslog", "rsyslogd", "/usr/sbin/rsyslogd -n -iNONE"),
     (388, "root", "agetty", "/sbin/agetty -o -p -- \\u --noclear tty1 linux"),
     (401, "systemd-resolve", "systemd-resolve", "/lib/systemd/systemd-resolved"),
     (501, "root", "sshd", "sshd: {u} [priv]"),
@@ -2574,7 +2581,7 @@ def _fmt_service_status_all():
         " [ - ]  keyboard-setup.sh\n"
         " [ - ]  kmod\n"
         " [ - ]  procps\n"
-        " [ - ]  rsyslog\n"
+        " [ + ]  rsyslog\n"
         " [ + ]  ssh\n"
         " [ + ]  udev\n"
         " [ - ]  ufw"
@@ -2646,6 +2653,9 @@ _UNITS = {
     "systemd-resolved.service": ("Network Name Resolution", "/lib/systemd/system/systemd-resolved.service",
                                  "enabled", 401, "systemd-resolve", "/lib/systemd/systemd-resolved",
                                  1, "4.6M", "211ms", "man:systemd-resolved.service(8)"),
+    "rsyslog.service": ("System Logging Service", "/lib/systemd/system/rsyslog.service", "enabled",
+                        384, "rsyslogd", "/usr/sbin/rsyslogd -n -iNONE", 4, "2.6M", "312ms",
+                        "man:rsyslogd(8)"),  # [derived] stock 22.04 unit; memory/CPU values not captured
     "getty@tty1.service": ("Getty on tty1", "/lib/systemd/system/getty@.service", "enabled", 388,
                            "agetty", "/sbin/agetty -o -p -- \\u --noclear tty1 linux",
                            1, "212.0K", "3ms", "man:agetty(8)"),
@@ -3509,6 +3519,8 @@ COMMAND_MAP = {
     "cat /etc/issue": "etc_issue",
     "cat /etc/issue.net": "etc_issue_net",
     "cat /proc/version": "proc_version",
+    "cat /proc/1/cgroup": "proc_1_cgroup",
+    "cat /proc/self/cgroup": "proc_self_cgroup",
     "cat /etc/hostname": "etc_hostname",
     "cat /etc/hosts": "etc_hosts",
     "cat /etc/passwd": "etc_passwd",
@@ -4798,7 +4810,8 @@ def _guess_status(cmdline: str, response: str) -> int:
         return 1
     if re.search(r": (No such file or directory|Permission denied|Operation not permitted|"
                  r"Is a directory|Not a directory|invalid option|unrecognized option|"
-                 r"missing operand|cannot access|Authentication failure|it is dangerous to operate recursively)", first):
+                 r"missing operand|missing file operand|File exists|cannot access|failed to access|"
+                 r"Authentication failure|it is dangerous to operate recursively)", first):
         return 1
     return 0
 
@@ -4990,6 +5003,8 @@ def _redirect_target_error(path: str, vfs, username: str) -> str | None:
     full = vfs._resolve_path(path)
     if full in _DEV_SINKS:
         return None
+    if full.startswith(("/proc/sys/", "/sys/")) and username != "root":
+        return "Permission denied"      # kernel tunables: root-only writable files
     if vfs._get_dir(full) is not None:
         return "Is a directory"
     parent = full.rsplit("/", 1)[0] or "/"
@@ -5388,7 +5403,7 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
         return output
 
     if cmd == "ln":
-        output, _ = vfs.do_ln(flags, args)
+        output, _ = vfs.do_ln(flags, args, username)
         return output
 
     if cmd == "cat":

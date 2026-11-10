@@ -115,6 +115,10 @@ def write_file(ctx, path: str, content: str, append: bool = False):
     """
     content = chomp(content)
     vfs = ctx.vfs
+    link = vfs.link_of(abspath(ctx, path)) if hasattr(vfs, "link_of") else None
+    if link is not None:
+        base = abspath(ctx, path).rsplit("/", 1)[0] or "/"
+        path = link if link.startswith("/") else base.rstrip("/") + "/" + link
     full = abspath(ctx, path)
     if full in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"):
         return None

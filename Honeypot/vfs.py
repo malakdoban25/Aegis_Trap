@@ -3,6 +3,8 @@ from datetime import datetime
 from fnmatch import fnmatch
 from typing import Dict, Set
 
+import random
+import ssh_keys
 import persona_clock
 
 
@@ -17,6 +19,7 @@ class Directory:
     subdir_mtimes: Dict[str, str] = field(default_factory=dict)  # subdir name -> mtime string
     subdir_modes: Dict[str, str] = field(default_factory=dict)   # subdir name -> permission string
     file_modes: Dict[str, str] = field(default_factory=dict)     # filename -> permission string
+    link_targets: Dict[str, str] = field(default_factory=dict)   # symlink name -> target as typed
 
 
 # Files and dirs that are private (0600 / 0700) on a stock Ubuntu home.
@@ -579,7 +582,10 @@ class VirtualFileSystem:
         ssh_dir = Directory()
         ubuntu_home.subdirs[".ssh"] = ssh_dir
         ssh_dir.files.add("authorized_keys")
-        ssh_dir.contents["authorized_keys"] = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDNk0g4dT3Svl9pYwVmB6J1cLZq7a9W0CIsqf3v8YcK5M2tFxQaE0nPRdHb4gUj6xWzA1mLs9rVbN7pQeKc2HD5yT8fZaJmRuoI3bGxV1sN4qPEk7aWdLz0Yh6C9BQrTf5uG2XvKj8mNiA0oDc3sLpR6eZyU1wHxV9tMbQ4nKc2dFj7GLsEeYp3rVa8qW0mTbN5iXc9zPhU2lKdR6oJgF1sAaV8eQmZ7cNyT4bHwS0xLpD3fRkU6iGjE9vYcB2aNsW5hMtQ8zKpL1oFeX4dCbR7uJvG0yHaP3sMnT6qZwD9kEiL5bVcA1xRgU4pYfS7hQ2n ubuntu@ip-172-31-37-204"
+        # Seeded keys: valid OpenSSH wire format from a fixed seed, so every session
+        # shows the same keys and `ssh-keygen -l` reports normal sizes.
+        _ak_blob, _ak_name, _ = ssh_keys.public_blob("rsa", 2048, random.Random(20260304).randbytes)
+        ssh_dir.contents["authorized_keys"] = ssh_keys.public_line(_ak_blob, _ak_name, "ubuntu@ip-172-31-37-204")
 
         # ── /var/log/ ──
         var = r.subdirs["var"]
@@ -734,7 +740,11 @@ class VirtualFileSystem:
                       "systemd-private-8f2a1c4d9b7e4a6f8c1d2e3f4a5b6c7d-systemd-logind.service-Qw9rTp",
                       "snap-private-tmp"]:
             tmp.subdirs[name] = Directory()
-        tmp.subdir_modes[".X11-unix"] = "drwxrwxrwt"
+        for name in (".X11-unix", ".ICE-unix", ".font-unix", ".Test-unix", ".XIM-unix"):
+            tmp.subdir_modes[name] = "drwxrwxrwt"    # systemd-tmpfiles x11.conf (1777)
+        for name in tmp.subdirs:
+            if name.startswith(("systemd-private-", "snap-private-tmp")):
+                tmp.subdir_modes[name] = "drwx------"
 
         # ── /snap/ ──
         snap = r.subdirs["snap"]
@@ -925,26 +935,12 @@ class VirtualFileSystem:
             "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBNk0g4dT3Svl9pYwVmB6J1cLZq7a9W0"
         )
         ssh_dir.files.add("id_rsa")
-        ssh_dir.contents["id_rsa"] = (
-            "-----BEGIN OPENSSH PRIVATE KEY-----\n"
-            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABlwAAAAdzc2gtcn\n"
-            "NhAAAAAwEAAQAAAYEAxZ7T9pK2mX8wL4hN0sR3yB6cF1dHbz9YcK5M2tFxQaE0nPRdHb4gU\n"
-            "j6xWzA1mLs9rVbN7pQeKc2HD5yT8fZaJmRuoI3bGxV1sN4qPEk7aWdLz0Yh6C9BQrTf5uG2\n"
-            "XvKj8mNiA0oDc3sLpR6eZyU1wHxV9tMbQ4nKc2dFj7GLsEeYp3rVa8qW0mTbN5iXc9zPhU2\n"
-            "lKdR6oJgF1sAaV8eQmZ7cNyT4bHwS0xLpD3fRkU6iGjE9vYcB2aNsW5hMtQ8zKpL1oFeX4d\n"
-            "CbR7uJvG0yHaP3sMnT6qZwD9kEiL5bVcA1xRgU4pYfS7hQ2nKvB8wT1vN7mR3yB6cF1dHbz\n"
-            "9YcK5M2tFxQaE0nPRdHb4gUj6xWzA1mLs9rVbN7pQeKc2HD5yT8fZaJmRuoI3bGxV1sN4qP\n"
-            "AAAFiHTWzKh01syoAAAAHc3NoLXJzYQAAAYEAxZ7T9pK2mX8wL4hN0sR3yB6cF1dHbz9YcK\n"
-            "5M2tFxQaE0nPRdHb4gUj6xWzA1mLs9rVbN7pQeKc2HD5yT8fZaJmRuoI3bGxV1sN4qPEk7a\n"
-            "WdLz0Yh6C9BQrTf5uG2XvKj8mNiA0oDAAAAAwEAAQAAAYEAw\n"
-            "-----END OPENSSH PRIVATE KEY-----"
-        )
+        _id_rng = random.Random(20260305)
+        _id_blob, _id_name, _ = ssh_keys.public_blob("rsa", 3072, _id_rng.randbytes)
+        ssh_dir.contents["id_rsa"] = ssh_keys.private_pem(_id_blob, "ubuntu@ip-172-31-37-204", "rsa", 3072,
+                                                         _id_rng.randbytes)
         ssh_dir.files.add("id_rsa.pub")
-        ssh_dir.contents["id_rsa.pub"] = (
-            "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDFntP2kraZbwL4hN0sR3yB6cF1dHbz9YcK"
-            "5M2tFxQaE0nPRdHb4gUj6xWzA1mLs9rVbN7pQeKc2HD5yT8fZaJmRuoI3bGxV1sN4qPEk7a "
-            "ubuntu@ip-172-31-37-204"
-        )
+        ssh_dir.contents["id_rsa.pub"] = ssh_keys.public_line(_id_blob, _id_name, "ubuntu@ip-172-31-37-204")
 
         # ── /proc/ (left intentionally minimal — persona tier answers /proc reads) ──
 
@@ -1123,7 +1119,7 @@ class VirtualFileSystem:
         for f in sorted(d.files):
             if writable:
                 d.files.discard(f)
-                for table in (d.contents, d.file_modes, d.file_owners, d.file_mtimes):
+                for table in (d.contents, d.file_modes, d.file_owners, d.file_mtimes, d.link_targets):
                     table.pop(f, None)
             else:
                 errors.append(f"rm: cannot remove '{shown.rstrip('/')}/{f}': Permission denied")
@@ -1166,6 +1162,7 @@ class VirtualFileSystem:
         d.contents.pop(file_name, None)
         d.file_owners.pop(file_name, None)
         d.file_mtimes.pop(file_name, None)
+        d.link_targets.pop(file_name, None)
         return None
 
     def do_cat(self, flags: list, args: list) -> tuple[str | None, str | None]:
@@ -1189,6 +1186,14 @@ class VirtualFileSystem:
             if d is None or file_name not in d.files:
                 last_error = f"cat: {name}: No such file or directory"
                 results.append(last_error)
+                continue
+            if file_name in d.link_targets:
+                text = self.read_link_target(d, file_name, name)
+                if text is None:
+                    last_error = f"cat: {name}: No such file or directory"
+                    results.append(last_error)
+                else:
+                    results.append(text)
                 continue
             results.append(d.contents.get(file_name, ""))
         if len(args) == 1:
@@ -1562,11 +1567,92 @@ class VirtualFileSystem:
         d.file_mtimes[file_name] = persona_clock.naive_now().strftime("%b %e %H:%M")
         return None
 
-    def do_ln(self, flags: list, args: list) -> tuple[str, int]:
-        """Create a link - permission denied for non-root."""
-        if len(args) < 2:
-            return ("ln: missing file operand", 1)
-        return ("ln: failed to create link: Operation not permitted", 1)
+    def read_link_target(self, d: "Directory", name: str, shown: str, depth: int = 0):
+        """Content behind a symlink (None if it dangles). Relative targets are
+        taken from the link's own directory, like the kernel does."""
+        target = d.link_targets[name]
+        if target in ("/dev/null", "/dev/zero"):
+            return ""
+        if depth > 8:
+            return None
+        base = self._dir_path(d)
+        full = self._resolve_path(target if target.startswith("/") else base.rstrip("/") + "/" + target)
+        td, tname, _ = self._resolve_file(full)
+        if td is None or tname not in td.files:
+            return None
+        if tname in td.link_targets:
+            return self.read_link_target(td, tname, shown, depth + 1)
+        return td.contents.get(tname, "")
+
+    def _dir_path(self, target: "Directory", node: "Directory" = None, path: str = "") -> str:
+        node = node or self.root
+        if node is target:
+            return path or "/"
+        for name, sub in node.subdirs.items():
+            found = self._dir_path(target, sub, f"{path}/{name}")
+            if found:
+                return found
+        return ""
+
+    def link_of(self, path: str):
+        """Target of the symlink at path, or None."""
+        d, name, _ = self._resolve_file(path)
+        if d is None or name not in d.link_targets:
+            return None
+        return d.link_targets[name]
+
+    def do_ln(self, flags: list, args: list, username: str = "ubuntu") -> tuple[str, int]:
+        """ln [-s] [-f] [-v] TARGET [LINK]: symbolic links are stored with their
+        target; a hard link is a copy of the file (same content and mode)."""
+        symbolic = "-s" in flags or "--symbolic" in flags
+        force = "-f" in flags or "--force" in flags
+        verbose = "-v" in flags or "--verbose" in flags
+        kind = "symbolic link" if symbolic else "hard link"
+        if not args:
+            return ("ln: missing file operand\nTry 'ln --help' for more information.", 1)
+        target = args[0]
+        dest = args[1] if len(args) > 1 else "."
+        if len(args) > 2:
+            return ("ln: target '" + args[-1] + "' is not a directory", 1)   # [verify] multi-operand form
+        dest_full = self._resolve_path(dest)
+        if self._get_dir(dest_full) is not None:
+            dest_full = dest_full.rstrip("/") + "/" + target.rstrip("/").rsplit("/", 1)[-1]
+            dest = dest.rstrip("/") + "/" + target.rstrip("/").rsplit("/", 1)[-1] if dest != "." else \
+                target.rstrip("/").rsplit("/", 1)[-1]
+        tgt_full = self._resolve_path(target)
+        if not symbolic:
+            if self._get_dir(tgt_full) is not None:
+                return (f"ln: {target}: hard link not allowed for directory", 1)
+            td, tname, _ = self._resolve_file(tgt_full)
+            if td is None or tname not in td.files:
+                return (f"ln: failed to access '{target}': No such file or directory", 1)
+        parent = dest_full.rsplit("/", 1)[0] or "/"
+        pd = self._get_dir(parent)
+        if pd is None:
+            return (f"ln: failed to create {kind} '{dest}': No such file or directory", 1)
+        name = dest_full.rsplit("/", 1)[-1]
+        if name in pd.files or name in pd.subdirs:
+            if not force or name in pd.subdirs:
+                return (f"ln: failed to create {kind} '{dest}': File exists", 1)
+        if not self.can_write_dir(parent, username):
+            return (f"ln: failed to create {kind} '{dest}': Permission denied", 1)
+        if symbolic:
+            for table in (pd.contents, pd.file_modes, pd.file_owners, pd.file_mtimes):
+                table.pop(name, None)
+            self.create_file(dest_full, "", username)
+            pd.link_targets[name] = target
+            pd.file_modes[name] = "lrwxrwxrwx"
+            return (f"'{dest}' -> '{target}'" if verbose else "", 0)
+        owner = td.file_owners.get(tname, ("root", "root"))
+        if username != "root" and owner[0] != username:
+            # fs.protected_hardlinks = 1 on Ubuntu
+            return (f"ln: failed to create hard link '{dest}' => '{target}': Operation not permitted", 1)
+        self.create_file(dest_full, td.contents.get(tname, ""), owner[0])
+        pd.file_owners[name] = owner
+        if tname in td.file_modes:
+            pd.file_modes[name] = td.file_modes[tname]
+        pd.link_targets.pop(name, None)
+        return (f"'{dest}' => '{target}'" if verbose else "", 0)
 
     def glob(self, pattern: str) -> list:
         """Expand a shell glob pattern against the VFS, relative to cwd.
@@ -1701,7 +1787,11 @@ class VirtualFileSystem:
                     content = parent_dir.contents.get(file_name, "")
                     size = len(content) if content else 0
                     perms = self.mode_of(parent_dir, file_name, abs_path, False)
-                    return (f"{perms} 1 {owner} {group} {size} {persona_clock.ls_date(date_str)} {target}", 0)
+                    shown = target
+                    if file_name in parent_dir.link_targets:
+                        link_to = parent_dir.link_targets[file_name]
+                        size, shown = len(link_to), f"{target} -> {link_to}"
+                    return (f"{perms} 1 {owner} {group} {size} {persona_clock.ls_date(date_str)} {shown}", 0)
                 return (target, 0)
             return (f"ls: cannot access '{target}': No such file or directory", 2)
 
@@ -1768,6 +1858,8 @@ class VirtualFileSystem:
                 links = 1
                 content = d.contents.get(name, "")
                 size = len(content) if content else 0
+                if name in d.link_targets:
+                    size = len(d.link_targets[name])
                 custom = d.file_owners.get(name)
                 if custom:
                     entry_owner, entry_group = custom
@@ -1775,6 +1867,10 @@ class VirtualFileSystem:
                     entry_owner, entry_group = owner, group
                 date = d.file_mtimes.get(name, _seed_date)
 
+            if not is_dir and name in d.link_targets:
+                rows.append((perms, links, entry_owner, entry_group, size, date,
+                             f"{name} -> {d.link_targets[name]}"))
+                continue
             total_blocks += ((size + 4095) // 4096) * 4 if size > 0 else 0
             rows.append((perms, links, entry_owner, entry_group, size, date, name))
 

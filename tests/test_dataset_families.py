@@ -132,7 +132,8 @@ class Files(Base):
 
     def test_find_sees_session_files(self):
         self.run_cmd("touch /tmp/dropper.sh")
-        self.assertEqual(self.run_cmd("find /tmp -name 'dropper*'"), "/tmp/dropper.sh")
+        # the 0700 systemd-private dirs are unreadable for ubuntu, as on a real box
+        self.assertEqual(self.run_cmd("find /tmp -name 'dropper*' 2>/dev/null"), "/tmp/dropper.sh")
         self.assertEqual(self.run_cmd("find / -name"), "find: missing argument to `-name'")  # [real]
 
     def test_stat_file_hashes(self):
