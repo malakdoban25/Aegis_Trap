@@ -1019,7 +1019,7 @@ PERSONA_DATA["ip_r"] = _CORRECT_IP_ROUTE
 PERSONA_DATA["ip_route_show"] = _CORRECT_IP_ROUTE
 PERSONA_DATA["ip_4_route"] = _CORRECT_IP_ROUTE
 
-# FIX 2: /proc/cpuinfo — hardcode for Xeon E5-2686 v4, 2 cores (matches lscpu)
+# FIX 2: /proc/cpuinfo — hardcoded Xeon Platinum 8259CL, 2 vCPUs (matches lscpu, dmidecode, lshw)
 PERSONA_DATA["proc_cpuinfo"] = (
     """processor	: 0
 vendor_id	: GenuineIntel
@@ -3098,11 +3098,9 @@ Vulnerability Gather data sampling:      Unknown: Dependent on hypervisor status
     "grep -c ^processor /proc/cpuinfo": '2',
     "grep 'model name' /proc/cpuinfo | head -1": 'model name\t: Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz',
     "grep 'model name' /proc/cpuinfo | head -n 1": 'model name\t: Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz',
-    "grep 'model name' /proc/cpuinfo | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9;}'": "Intel(R) Xeon(R) CPU E5-2686 v4 @ 2.30GHz",
     "cat /proc/cpuinfo | grep 'model name'": "\n".join(
         line for line in PERSONA_DATA["proc_cpuinfo"].split("\n") if "model name" in line
     ),
-    "cat /proc/cpuinfo | grep name | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9;}'": "Intel(R) Xeon(R) CPU E5-2686 v4 @ 2.30GHz",
     # cat /proc piped through head (for verification)
     "cat /proc/cpuinfo | head -5": "\n".join(PERSONA_DATA["proc_cpuinfo"].split("\n")[:5]),
     "cat /proc/meminfo | head -5": "\n".join(PERSONA_DATA["proc_meminfo"].split("\n")[:5]),

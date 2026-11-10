@@ -63,7 +63,7 @@ Deepening beyond the dataset (2026-11-10, branch `deterministic-commands`). Goal
 - [x] Control flow (`d3a80a9`, section 10): `if`/`while`/`until`/`for`/`case`/`{}`/`()`/functions in `Honeypot/compound.py`; bash's `> ` prompt for unfinished lines in `ssh_server.py`; `${…}` operators; unset variables expand to nothing; nothing expanded inside `'…'`.
 - [x] Attacker tools (`35eecd0`, section 11): `chattr`/`lsattr`, `killall`, `ssh-keygen` (all prompts), `screen`, `tmux`, `dd`, `mkfifo`, `base32`, `chpasswd`, `setsid`, `ssh-copy-id`; programs can ask several echoed or hidden questions (`LINE_SENTINEL`, `state_manager.answer_prompt`); interactive `read` waits for a line.
 - [x] Section 12 fixes (`2cc8a29`): real symlinks (`ln`), `ps --sort`, rsyslogd in every process view (persona change, Malak's request), `/proc/*/cgroup`, `/tmp` modes, well-formed seeded SSH keys; plus `id USER`, `rm -rf /` failsafe, `nc -e`, `$(…)` errors shown on the terminal (`5ed76f6`).
-- [ ] Open: 12.10 CPU model contradiction (E5-2686 v4 vs Platinum 8259CL), 12.11–12.14 (`..` mode, `known_hosts`, banner process count, missing daemons in `ps`), background jobs and screen/tmux sessions missing from `ps` (9.2, 11.3), here-docs and arrays (10.3).
+- [ ] Open: 12.11–12.14 (`..` mode, `known_hosts`, banner process count, missing daemons in `ps`), background jobs and screen/tmux sessions missing from `ps` (9.2, 11.3), here-docs and arrays (10.3).
 - [ ] Verify on a real 22.04 box: `screen`/`tmux` installed (11.1), `umask` 0022 vs 0002 (9.3), the `[verify]` texts in sections 9–11.
 
 Method:

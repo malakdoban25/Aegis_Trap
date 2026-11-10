@@ -196,7 +196,7 @@ Persona changes made at Malak's request (they override the earlier "log, don't c
 
 | # | Issue | Why it is wrong | Fix would touch |
 |---|---|---|---|
-| 12.10 | **Medium.** `cat /proc/cpuinfo \| grep name \| head -n 1 \| awk …` answers "Intel(R) Xeon(R) CPU E5-2686 v4", while `lscpu` and `/proc/cpuinfo` say "Platinum 8259CL". | Two CPU models in one persona (one canned reply in `STATIC_RESPONSES`). | That table entry. |
+| 12.10 | **Fixed 2026-11-10.** Was medium: `cat /proc/cpuinfo \| grep name \| head -n 1 \| awk …` answers "Intel(R) Xeon(R) CPU E5-2686 v4", while `lscpu` and `/proc/cpuinfo` say "Platinum 8259CL". | Two CPU models in one persona (two canned replies in `STATIC_RESPONSES`). | Both canned entries removed; the lines now run through cat/grep/head/awk on the persona's `/proc/cpuinfo` and print "Intel(R) Xeon(R) Platinum 8259CL CPU @" (fields 4–9); stale "E5-2686" comment fixed. |
 | 12.11 | **Low.** `ls -la /tmp/.ICE-unix` shows `..` as `drwxr-xr-x`. | `..` there is `/tmp` (`drwxrwxrwt`). The `..` row uses a default mode. | `vfs.do_ls` `..` row. |
 | 12.12 | **Low.** `~/.ssh/known_hosts` entries are invented base64 (like the old keys). | `ssh-keygen -l -f ~/.ssh/known_hosts` would show odd sizes. | Generate them with `ssh_keys.py`. |
 | 12.13 | **Low.** The login banner says `Processes: 14`; `top` now counts 16 tasks. | Banner number is fixed text. | `ssh_server.py` banner (count from the persona table). |
