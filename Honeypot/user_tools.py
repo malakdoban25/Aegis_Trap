@@ -1424,14 +1424,7 @@ def _shell(argv, ctx, stdin):
 handler("bash", "sh", "dash", "rbash")(_shell)
 
 
-@handler("timeout")
-def timeout_cmd(argv, ctx, stdin):
-    args = argv[1:]
-    while args and args[0].startswith("-"):
-        args = args[2:] if args[0] in ("-s", "-k", "--signal", "--kill-after") else args[1:]
-    if len(args) < 2:
-        return usage_err("timeout", "missing operand", 125)
-    return R(out=ctx.run(" ".join(shlex.quote(a) for a in args[1:])))
+# timeout lives in core_tools.py (it honours sleep waits and hanging commands)
 
 
 @handler("nohup")

@@ -25,6 +25,7 @@ import shell_builtins
 import arith
 import compound
 import attacker_tools  # noqa: F401
+import core_tools  # noqa: F401  (after user_tools: owns timeout)
 
 
 PERSONA_DATA = {
@@ -4066,7 +4067,7 @@ def _expand_variables(cmdline: str, vfs, username: str = "ubuntu") -> str:
         "PWD":          vfs.cwd,
         "OLDPWD":       vfs.oldpwd,
         "TERM":         "xterm-256color",
-        "LANG":         "en_US.UTF-8",
+        "LANG":         "C.UTF-8",   # PERSONA_ISSUES 10.6 (Malak, 2026-11-11)
         "UID":          "1000",
         "EUID":         "1000",
         "GROUPS":       "1000 4 20 24 25 27 29 30 44 46 115 116",
@@ -4724,12 +4725,14 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
         for op, part, background in _chain_parts:
             if (op == "&&" and status != 0) or (op == "||" and status == 0):
                 continue
+            _wait_before = getattr(vfs, "wait_seconds", 0.0)
             _snap, result = update_state_and_snapshot(
                 part, username, client_ip, client_port, vfs=vfs, _record_history=False,
                 _in_chain=not (_alone and background)
             )
             status = vfs.last_status
             if background:
+                vfs.wait_seconds = _wait_before   # `sleep 5 &` does not block the prompt
                 _bctx = _ctx(username, client_ip, client_port, vfs)
                 result = shell_builtins.start_job(
                     vfs, part, result, status, lambda p: sys_tools.exists(_bctx, p))
@@ -4828,7 +4831,8 @@ def _ctx(username, client_ip, client_port, vfs) -> "sys_tools.Ctx":
         log_net=lambda ev: _log_net_request(ev, client_ip, client_port),
         extra={"absent": _ABSENT_BINARIES, "static": STATIC_RESPONSES.get,
                "procs": lambda: _procs_for(username), "parse_signal": _parse_signal,
-               "signal_kills": _signal_kills},
+               "signal_kills": _signal_kills,
+               "sockets": lambda: _sockets(client_ip, client_port, username)},
     )
 
 
@@ -5504,6 +5508,7 @@ def get_response(cmdline: str, username: str = "user", client_ip: str = "0.0.0.0
     """Entry point for ssh_server: update the session VFS and return the shell output."""
     vfs.pending_prompt = None
     vfs.subst_errors = []
+    vfs.wait_seconds = 0.0      # set by sleep/timeout/vmstat; ssh_server waits it out
     _snapshot, response = update_state_and_snapshot(cmdline, username, client_ip, client_port, vfs=vfs)
     if vfs.subst_errors:
         # stderr of $(...) commands reaches the terminal before the line's own output

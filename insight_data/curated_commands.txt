@@ -167,3 +167,23 @@ ls
 pwd
 cd /tmp
 exit
+
+# --- added 2026-11-11 with core_tools.py (Batch C); each reply reviewed ---
+tty
+getconf LONG_BIT
+locale
+logname
+lsof -p $$
+pwdx $$
+fuser 22/tcp
+truncate -s 0 ~/.bash_history
+truncate -s 0 /var/log/auth.log
+D=$(mktemp -d); cd $D; pwd
+install -m 755 /dev/null /tmp/.x
+xxd -p /etc/shadow
+base64 -w0 /etc/passwd | rev
+echo 'ZWNobyBoaQ==' | base64 -d | xxd
+sleep 1; uname -m
+timeout 3 nc -lvnp 4444
+nice -n 19 sleep 1
+renice -n 19 -p $$

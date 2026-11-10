@@ -809,6 +809,9 @@ class VirtualFileSystem:
             # misc
             "crontab", "at", "screen", "tmux", "mail", "select-editor",
             "sensible-editor",
+            # libc-bin, procps, bsdutils/util-linux, bsdextrautils [verify], binutils
+            "getconf", "locale", "pwdx", "renice", "rev", "column", "hexdump", "hd",
+            "strings",
         ]
         system_bins = [
             "agetty", "badblocks", "blkid", "blockdev", "capsh", "cfdisk",

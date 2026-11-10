@@ -455,6 +455,37 @@ class SSHServerHandler(paramiko.ServerInterface):
             command = (command[:-1] if joiner == "" else command + joiner) + more
         return command
 
+    def _timed_wait(self, seconds: float) -> bool:
+        """`sleep N`: keep the terminal busy for N seconds; typed keys are echoed
+        like a cooked tty, Ctrl+C ends the wait. False if the client went away."""
+        deadline = time.monotonic() + seconds
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return True
+                self.channel.settimeout(left)
+                try:
+                    data = self.channel.recv(1)
+                except socket.timeout:
+                    return True
+                if not data:
+                    return False
+                if data == b"\x03":
+                    self.channel.send("^C\r\n")
+                    return True
+                if data in (b"\r", b"\n"):
+                    self.channel.send("\r\n")
+                elif len(data) == 1 and chr(data[0]).isprintable():
+                    self.channel.send(data)
+        except Exception:
+            return False
+        finally:
+            try:
+                self.channel.settimeout(IDLE_TIMEOUT)
+            except Exception:
+                pass
+
     def _record_turn(self, command: str, response: str, typed_password: str | None = None) -> None:
         """Append one command/response pair to the in-memory transcript."""
         turn = {
@@ -756,10 +787,15 @@ class SSHServerHandler(paramiko.ServerInterface):
                     else:
                         self.channel.send(response.replace("\n", "\r\n") + "\r\n")
 
+                _wait = getattr(self.session_vfs, "wait_seconds", 0.0)
+                if _wait and not _hang_mode and not self._timed_wait(_wait):
+                    break
+
                 if _hang_mode:
                     # Simulate nc -l: absorb input, echo printable chars, Ctrl+C returns to shell.
                     # Interactive top: no echo, and `q` quits as well as Ctrl+C.
-                    _is_top = command.strip().split()[0] == "top"
+                    _last_stage = command.split("|")[-1].split()
+                    _is_top = bool(_last_stage) and _last_stage[0] in ("top", "less", "more", "watch")
                     _nc_disconnected = False
                     while True:
                         try:

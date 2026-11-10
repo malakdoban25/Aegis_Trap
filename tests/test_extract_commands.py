@@ -51,9 +51,13 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(self.reply("export HISTFILE=/dev/null"), "correct_empty")
         self.assertEqual(self.reply("unset HISTFILE ; unset HISTSIZE"), "correct_empty")
         self.assertEqual(self.reply("iptables -L 2>/dev/null"), "correct_empty")
-        self.assertEqual(self.reply("du -sh /usr"), "fallback_empty")
+        self.assertEqual(self.reply("ltrace -p 1"), "fallback_empty")
         self.assertEqual(self.reply("stty raw -echo; fg"), "fixed_error")
         self.assertEqual(self.reply("ldd /bin/ls"), "not_found")
+        # handled, but the reply is a known persona gap (PERSONA_ISSUES 13.1, 13.2)
+        self.assertEqual(self.reply("du -sh /usr"), "persona_gap")
+        self.assertEqual(self.reply("strings /bin/bash"), "persona_gap")
+        self.assertEqual(self.reply("du -sh /root"), "handled")
 
     def test_keep_rule(self):
         self.assertEqual(ec.KEEP, {"handled", "not_installed", "fixed_error", "correct_empty"})

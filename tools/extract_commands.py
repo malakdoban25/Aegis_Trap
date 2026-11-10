@@ -138,12 +138,27 @@ REPLY_CLASSES = (
     "not_found",        # "command not found" for anything else (gap or capture artifact)
     "correct_empty",    # generic fallback, empty, and a real server prints nothing either
     "fallback_empty",   # generic fallback with empty output where a real server prints something
+    "persona_gap",      # handled, but the reply is known to be wrong (PERSONA_ISSUES.md)
     "error",            # the honeypot raised an exception
 )
 # Malak, 2026-11-08: the dataset keeps commands whose honeypot reply is what a
 # real Ubuntu 22.04 server would answer. fallback_empty / not_found are honeypot
 # gaps: listed in PERSONA_ISSUES.md, not put in the dataset.
 KEEP = {"handled", "not_installed", "fixed_error", "correct_empty"}
+
+# Handled commands whose reply is known to be wrong, so they stay out of the
+# dataset until the gap is fixed (each pattern names its PERSONA_ISSUES item).
+_KNOWN_WRONG = [
+    # 13.1: du sums the small in-memory tree; real system directories are far larger
+    re.compile(r"^du\b(?=.*\s/(?!root\b|opt\b|fake\b))"),
+    # 13.2: program files in the VFS are empty, so strings/xxd/od on them print nothing
+    re.compile(r"^(strings|xxd|od|hexdump)\b.*\s(/usr)?/s?bin/|^(strings|xxd|od|hexdump)\b.*/proc/(\d+|self)/exe"),
+]
+
+
+def _known_wrong(command):
+    return any(rx.search(command) for rx in _KNOWN_WRONG)
+
 
 # Handled by ssh_server.py before get_response is called.
 _SESSION_COMMANDS = {"exit", "logout", "quit"}
@@ -214,6 +229,8 @@ class _Probe:
             return "fallback_empty", out
         if missing:
             return "not_installed", out
+        if _known_wrong(command):
+            return "persona_gap", out
         return "handled", out
 
 

@@ -169,6 +169,17 @@ def split_redirects(argv: list):
     i = 0
     while i < len(argv):
         tok = argv[i]
+        if tok.startswith("<<<"):
+            # here-string: the word plus a newline becomes stdin
+            word = tok[3:]
+            if not word:
+                if i + 1 >= len(argv):
+                    return None
+                word = argv[i + 1]
+                i += 1
+            red["herestr"] = word
+            i += 1
+            continue
         m = _REDIR.match(tok)
         if not m:
             args.append(tok)
@@ -248,7 +259,7 @@ def run_line(cmdline: str, ctx):
     if sp is None:
         return "-bash: syntax error near unexpected token `newline'", 2
     argv, red = sp
-    stdin = None
+    stdin = red["herestr"] + "\n" if red.get("herestr") is not None else None
     if red["inp"] is not None:
         content, e = ctx.fs.read(red["inp"])
         if e:
@@ -277,6 +288,8 @@ def _stage_result(stage: str, ctx, stdin):
         return None, None
     argv, red = sp
     tool = argv[0]
+    if red.get("herestr") is not None:
+        stdin = red["herestr"] + "\n"
     if tool in HANDLERS:
         res = call(argv, ctx, stdin)
         if res is not None:
