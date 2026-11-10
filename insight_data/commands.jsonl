@@ -231,7 +231,7 @@
 {"id": "cmd-00232", "command": "curl -o test.txt http://example.com", "family": "curl", "reply": "handled", "keep": true, "chained": false, "unbalanced": false, "sources": ["dataset_original", "golden"]}
 {"id": "cmd-00233", "command": "curl -r 1 http://example.com", "family": "curl", "reply": "handled", "keep": true, "chained": false, "unbalanced": false, "sources": ["dataset_original", "golden"]}
 {"id": "cmd-00234", "command": "curl -s http://169.254.169.254/latest/meta-data/", "family": "curl", "reply": "handled", "keep": true, "chained": false, "unbalanced": false, "sources": ["playbook", "tester"]}
-{"id": "cmd-00235", "command": "curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/", "family": "curl", "reply": "handled", "keep": true, "chained": false, "unbalanced": false, "sources": ["playbook", "tester", "curated"]}
+{"id": "cmd-00235", "command": "curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/", "family": "curl", "reply": "handled", "keep": true, "chained": false, "unbalanced": false, "sources": ["playbook", "tester"]}
 {"id": "cmd-00236", "command": "curl -s http://example.com", "family": "curl", "reply": "handled", "keep": true, "chained": false, "unbalanced": false, "sources": ["dataset_original", "golden"]}
 {"id": "cmd-00237", "command": "curl -s http://localhost:2375/version 2>/dev/null", "family": "curl", "reply": "handled", "keep": true, "chained": false, "unbalanced": false, "sources": ["dataset_original", "golden"]}
 {"id": "cmd-00238", "command": "curl -s ifconfig.me", "family": "curl", "reply": "handled", "keep": true, "chained": false, "unbalanced": false, "sources": ["code", "golden"]}

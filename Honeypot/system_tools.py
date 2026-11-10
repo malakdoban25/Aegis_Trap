@@ -463,7 +463,7 @@ def iostat(argv, ctx, stdin):
     if any(a.startswith("-") and a not in ("-d", "-c", "-k") for a in argv[1:]):
         return None
     up = (datetime.now(persona_clock.TZ) - _boot_local()).total_seconds() or 1
-    rng = random.Random(int(_sm().FAKE_BOOT_TIME.timestamp()))
+    rng = random.Random(20261111)   # fixed byte counts: the same every session
     lines = [_sysstat_header(ctx), ""]
     if "-d" not in argv:
         lines += ["avg-cpu:  %user   %nice %system %iowait  %steal   %idle",
