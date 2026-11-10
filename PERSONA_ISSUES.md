@@ -168,5 +168,25 @@ Added (`Honeypot/attacker_tools.py`): `chattr`/`lsattr`, `killall`, `ssh-keygen`
 | 11.6 | **Low.** `chattr +i` as root is stored and shown by `lsattr`, but `rm`/`mv`/`>` on that file still succeed. | Real ext4 refuses with "Operation not permitted". Root shells are rare here (the persona user is `ubuntu`). | `vfs.do_rm`, `do_mv`, `write_file` checking `vfs.file_attrs`. |
 | 11.7 | **Low.** `screen -r`/`tmux attach` to an existing session and plain `screen`/`tmux` keep the same prompt. | The real tools redraw the terminal (tmux adds a status bar). | A drawn window, out of scope. |
 | 11.8 | **Low.** The file-name prompt of `ssh-keygen` and `read` are echoed; the passphrase prompts are hidden. After a hidden `read -s`, the honeypot prints a newline. | bash's `read -s` does not echo the Enter. | `_readline_noecho` in `ssh_server.py`. |
-| 11.9 | **Note.** None of these commands are in the sources `tools/extract_commands.py` reads (dataset, code tables, golden, lab playbooks), so the insight dataset did not grow. | They only reach the dataset if a source contains them. | A new source (e.g. tester session files or a curated attacker list). |
+| 11.9 | **Resolved 2026-11-10** (section 12). **Note.** None of these commands are in the sources `tools/extract_commands.py` reads (dataset, code tables, golden, lab playbooks), so the insight dataset did not grow. | They only reach the dataset if a source contains them. | A new source (e.g. tester session files or a curated attacker list). |
+
+## 12. Curated attacker commands (2026-11-10)
+
+New source for the insight dataset: `insight_data/curated_commands.txt` (source name `curated` in `tools/extract_commands.py`). 125 one-liners written by Claude from common SSH-attacker behaviour, grouped by intended tactic. They are **synthetic, not captured**: the report must say so (it adds to the "no real attacker logs" limitation). Addresses are RFC 5737 and `.example` only (a test checks this). Every line's honeypot reply was reviewed by Claude; 101 are new kept commands (kept total 1,189 → 1,290; 24 lines were already in other sources).
+
+Fixed while reviewing: `id USER` for accounts outside the persona tables (from /etc/passwd and /etc/group), `rm -rf /` (GNU failsafe text, exit 1), `rm /`, `nc -e`/`-c` ("invalid option", OpenBSD nc has no exec option), `setsid` and `ssh-copy-id` errors/waiting, `dd of=/dev/nvme0n1` failing before reading, `chattr` on home files (owner is ubuntu; only changing i/a needs root), and `$(...)`: the inner command's error lines now go to the terminal instead of becoming words (`for h in $(cat missing)` prints `cat: …: No such file or directory`).
+
+Removed from the curated list because the reply is still wrong (fix the cause, then add them back):
+
+| # | Command | Why the reply is wrong | Fix would touch |
+|---|---|---|---|
+| 12.1 | **Medium.** `ps aux --sort=-%cpu \| head -5` | Answers `error: unknown gnu long option`; procps supports `--sort`. | `ps` option parser. |
+| 12.2 | **Medium.** `cat /proc/1/cgroup` | Answers "No such file or directory"; a real 22.04 host prints `0::/init.scope`. Attackers use it to detect containers. | `/proc` persona files. |
+| 12.3 | **Medium.** `ln -sf /dev/null ~/.bash_history` (any `ln`) | `ln` always answers "Operation not permitted" (`vfs.do_ln` is a stub); real `ln` succeeds silently. Common history-hiding trick. | Links in the VFS (`ls -l` would also need `-> target`). |
+| 12.4 | **Medium.** `killall -9 rsyslogd` | Answers "no process found"; a real 22.04 server runs `rsyslogd` (user syslog). Same gap as the missing ps rows in CLAUDE.md. | `_PROCS` (add rsyslogd, and the other missing daemons). |
+| 12.5 | **Low.** `mkdir /tmp/.ICE-unix/.x` | Permission denied, because the VFS gives `/tmp/.ICE-unix` mode `drwxr-xr-x`; real is `drwxrwxrwt`. | VFS `/tmp` seed modes. |
+| 12.6 | **Low.** `echo 0 > /proc/sys/kernel/nmi_watchdog` | Answers "No such file or directory"; the file exists, so a non-root user gets "Permission denied". | `/proc/sys` entries. |
+| 12.7 | **Low.** `find / -writable -type d 2>/dev/null \| head`, `find / -perm -4000 …` | The VFS tree is much smaller than a real one (and has no SUID bits, see 2.1). | VFS seed. |
+| 12.8 | **Low.** `ssh-keygen -l -f ~/.ssh/authorized_keys` | Reports a 1928-bit key (11.4). | VFS seed key. |
+| 12.9 | **Note.** `curl -F … http://…/up`, verbose `wget …` then running the file, `curl -o … && ./file`, `printf 'id\n' \| sh`, `rm -rf --no-preserve-root /`, `shutdown -h now` | The reply depends on downloaded content or on running piped code (never done, 8.3), or is not modelled (`--no-preserve-root` walk, `shutdown`). | — |
 

@@ -65,9 +65,11 @@ def _owner(ctx, full):
     if found is None or found[0] is None:
         return "root"
     parent, name, isdir = found
+    in_home = full == HOME or full.startswith(HOME + "/")
     if isdir:
-        return "ubuntu" if full == HOME or full.startswith(HOME + "/") else "root"
-    return parent.file_owners.get(name, ("root", "root"))[0]
+        return "ubuntu" if in_home else "root"
+    # seeded files have no owner entry: home files are the user's (as ls -l shows)
+    return parent.file_owners.get(name, ("ubuntu" if in_home else "root", ""))[0]
 
 
 @handler("chattr")
@@ -93,11 +95,8 @@ def chattr(argv, ctx, stdin):
         if full.startswith(_TMPFS):
             errs.append(f"chattr: Inappropriate ioctl for device while reading flags on {f}")
             continue
-        wanted = "".join(m[1:] for m in mods if m[0] in "+=")
-        if not ctx.is_root and (_owner(ctx, full) != ctx.username or set(wanted) & _ROOT_ONLY_FLAGS):
-            errs.append(f"chattr: Operation not permitted while setting flags on {f}")  # [real]
-            continue
-        cur = set(table.get(full, "e"))
+        old = set(table.get(full, "e"))
+        cur = set(old)
         for m in mods:
             if m[0] == "=":
                 cur = set(m[1:]) | {"e"}
@@ -105,6 +104,11 @@ def chattr(argv, ctx, stdin):
                 cur |= set(m[1:])
             else:
                 cur -= set(m[1:]) - {"e"}
+        # the kernel wants root only to CHANGE i or a; other flags need ownership
+        changes_ia = (cur ^ old) & _ROOT_ONLY_FLAGS
+        if not ctx.is_root and (_owner(ctx, full) != ctx.username or changes_ia):
+            errs.append(f"chattr: Operation not permitted while setting flags on {f}")  # [real]
+            continue
         table[full] = "".join(sorted(cur))
     return R(err="\n".join(errs), status=1 if errs else 0)
 
@@ -429,8 +433,9 @@ def ssh_copy_id(argv, ctx, stdin):
     head = (f"/usr/bin/ssh-copy-id: INFO: Source of key(s) to be installed: \"{HOME}/.ssh/{keys[0]}\"\n"
             "/usr/bin/ssh-copy-id: INFO: attempting to log in with the new key(s), to filter out "
             "any that are already installed")
+    # it then logs in with ssh, which waits on the (unreachable) host like `ssh` does
     rest = ctx.run("ssh " + shlex.quote(target))
-    return R(err=head + ("\n" + rest if rest else ""), status=1)
+    return R(err=head + ("\n" + rest if rest else ""), status=1, tail=HANG_SENTINEL)
 
 
 # ── chpasswd ─────────────────────────────────────────────────────────────
@@ -608,7 +613,13 @@ def setsid(argv, ctx, stdin):
     if not args:
         return R(err="setsid: no command specified\nTry 'setsid --help' for more information.",
                  status=1)  # [verify]
-    return R(out=ctx.run(" ".join(shlex.quote(a) for a in args)))
+    out = ctx.run(" ".join(shlex.quote(a) for a in args))
+    # setsid execs the program itself, so it reports a missing one  [verify] wording
+    m = re.match(r"^-?bash: (?:line 1: )?(.+?): (No such file or directory|command not found|Permission denied)$", out)
+    if m:
+        why = "No such file or directory" if m.group(2) == "command not found" else m.group(2)
+        return R(err=f"setsid: failed to execute {args[0]}: {why}", status=126 if "Permission" in why else 127)
+    return R(out=out)
 
 
 # ── dd ───────────────────────────────────────────────────────────────────
@@ -654,6 +665,9 @@ def dd(argv, ctx, stdin):
     except ValueError as e:
         return R(err=f"dd: invalid number: '{e.args[0]}'", status=1)
     src, dst = ops.get("if"), ops.get("of")
+    # dd opens both files before copying: a refused output fails at once
+    if dst and dst.startswith(("/dev/nvme", "/dev/mem", "/dev/loop")) and not ctx.is_root:
+        return R(err=f"dd: failed to open '{dst}': Permission denied", status=1)
     data = None
     if src is None:
         if stdin is None:

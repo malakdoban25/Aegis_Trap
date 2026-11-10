@@ -8,6 +8,7 @@ Sources (all already in the repo, CLAUDE.md "Commands to label"):
     golden            tests/golden_outputs.json
     playbook          tools/lab_playbooks.py
     tester            ```bash blocks in testing/*.md
+    curated           insight_data/curated_commands.txt (synthetic, written for the dataset)
 
 Every command is run through the honeypot (state_manager.get_response, fresh
 session VFS) to see HOW it is answered: see REPLY_CLASSES. A fresh VFS means
@@ -106,6 +107,17 @@ def from_testers():
     return cmds
 
 
+CURATED_PATH = os.path.join(ROOT, "insight_data", "curated_commands.txt")
+
+
+def from_curated():
+    """Synthetic attacker one-liners written for the dataset (see the file's header)."""
+    if not os.path.exists(CURATED_PATH):
+        return []
+    with open(CURATED_PATH, encoding="utf-8") as f:
+        return [ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
+
+
 SOURCES = {
     "dataset_original": from_original_dataset,
     "dataset": from_dataset,
@@ -113,6 +125,7 @@ SOURCES = {
     "golden": from_golden,
     "playbook": from_playbooks,
     "tester": from_testers,
+    "curated": from_curated,
 }
 
 

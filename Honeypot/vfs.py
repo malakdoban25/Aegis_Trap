@@ -1132,7 +1132,13 @@ class VirtualFileSystem:
     def _rm_one(self, flags: list, name: str, username: str = "ubuntu") -> str | None:
         d, file_name, full = self._resolve_file(name)
         if not file_name:
-            return "rm: cannot remove"
+            # "/" itself: GNU rm's failsafe  [real coreutils 8.32 text]
+            if not any(f in flags for f in ("-r", "-R", "--recursive")):
+                return f"rm: cannot remove '{name}': Is a directory"
+            if "--no-preserve-root" not in flags:
+                return ("rm: it is dangerous to operate recursively on '/'\n"
+                        "rm: use --no-preserve-root to override this failsafe")
+            return f"rm: cannot remove '{name}': Permission denied"   # [verify] real rm walks the tree
         if d is None:
             return f"rm: cannot remove '{name}': No such file or directory"
         # Target is a directory

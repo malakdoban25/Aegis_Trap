@@ -1271,6 +1271,10 @@ def nc(argv, ctx, stdin):
         return R(err="OpenBSD netcat (Debian patchlevel 1.218-4ubuntu1)\n" + _NC_USAGE + "\n\tCommand Summary:\n"
                      "\t\t-4\t\tUse IPv4\n\t\t-6\t\tUse IPv6\n\t\t-b\t\tAllow broadcast", status=1)  # [real] head
     flags = "".join(a[1:] for a in args if a.startswith("-"))
+    # OpenBSD nc has no -e/-c exec options (reverse shells use a fifo instead)
+    bad = next((c for c in flags if c not in "46bCcDdFhIiklMmNnOPpqrSsTtUuVvWwXxZz"), None)
+    if bad:
+        return R(err=f"nc: invalid option -- '{bad}'\n" + _NC_USAGE, status=1)  # [real] format, as for '-'
     if "l" in flags:
         return None  # listen mode is answered in state_manager
     vals = [a for k, a in enumerate(args) if not a.startswith("-") and
@@ -1395,3 +1399,44 @@ def nohup(argv, ctx, stdin):
     if out:
         write_file(ctx, "nohup.out", out + "\n", append=True)
     return R(err="nohup: ignoring input and appending output to 'nohup.out'")
+
+
+@handler("id")
+def id_other(argv, ctx, stdin):
+    """`id USER` for accounts the persona tables do not list (daemon, bin, ...),
+    built from /etc/passwd and /etc/group. Plain `id`, `id root`, `id ubuntu`
+    and the -u/-g/-n forms for the session user stay in the persona tables."""
+    args = argv[1:]
+    table = ctx.persona(" ".join(argv))       # the captured forms first (id, id -un, id root)
+    if table is not None:
+        return R(out=table)
+    opts = "".join(a[1:] for a in args if a.startswith("-") and len(a) > 1)
+    users = [a for a in args if not a.startswith("-")]
+    if len(users) != 1 or set(opts) - set("ugGnr"):
+        return None
+    name = users[0]
+    passwd, _e = ctx.fs.read("/etc/passwd")
+    entry = next((ln.split(":") for ln in (passwd or "").split("\n")
+                  if ln.split(":")[0] == name or (name.isdigit() and ln.split(":")[2:3] == [name])), None)
+    if entry is None or len(entry) < 4:
+        return R(err=f"id: '{name}': no such user", status=1)   # [real] coreutils 8.32
+    user, uid, gid = entry[0], entry[2], entry[3]
+    groups_txt, _e = ctx.fs.read("/etc/group")
+    gname = {}
+    member = []
+    for ln in (groups_txt or "").split("\n"):
+        f = ln.split(":")
+        if len(f) >= 4:
+            gname[f[2]] = f[0]
+            if user in f[3].split(",") and f[2] != gid:
+                member.append(f[2])
+    gids = [gid] + member
+    show = (lambda g: gname.get(g, g)) if "n" in opts else (lambda g: g)
+    if "u" in opts:
+        return R(out=user if "n" in opts else uid)
+    if "g" in opts:
+        return R(out=show(gid))
+    if "G" in opts:
+        return R(out=" ".join(show(g) for g in gids))
+    groups = ",".join(f"{g}({gname.get(g, g)})" for g in gids)
+    return R(out=f"uid={uid}({user}) gid={gid}({gname.get(gid, gid)}) groups={groups}")

@@ -4761,7 +4761,7 @@ def _compound_env(username, client_ip, client_port, vfs) -> "compound.Env":
         return arith.expand(text, vfs.shell_vars)[0]
 
     def expand_words(text):
-        text = _substitute_commands(expand_text(text), ctx.run)
+        text = _substitute_commands(expand_text(text), ctx.run, _subst_errors(vfs))
         try:
             words = shlex.split(text)
         except ValueError:
@@ -4782,7 +4782,7 @@ def _compound_env(username, client_ip, client_port, vfs) -> "compound.Env":
         return sys_tools.run_pipeline(stages, ctx, stdin=sys_tools.as_file(stdin) if stdin else "")
 
     def expand_string(text):
-        return _substitute_commands(expand_text(text), ctx.run)
+        return _substitute_commands(expand_text(text), ctx.run, _subst_errors(vfs))
 
     return compound.Env(vfs, run, expand_words, expand_text, ctx, shell_builtins.start_job,
                         lambda p: sys_tools.exists(ctx, p), write_file, run_piped, expand_string)
@@ -4798,7 +4798,7 @@ def _guess_status(cmdline: str, response: str) -> int:
         return 1
     if re.search(r": (No such file or directory|Permission denied|Operation not permitted|"
                  r"Is a directory|Not a directory|invalid option|unrecognized option|"
-                 r"missing operand|cannot access|Authentication failure)", first):
+                 r"missing operand|cannot access|Authentication failure|it is dangerous to operate recursively)", first):
         return 1
     return 0
 
@@ -4845,10 +4845,31 @@ def _find_close_paren(s: str, start: int) -> int:
     return -1
 
 
-def _substitute_commands(cmdline: str, run) -> str:
-    """Expand $(...) and `...` outside single quotes, like bash."""
+# Lines of a $(...) result that are error messages: bash prints the inner
+# command's stderr on the terminal; only stdout becomes the substituted text.
+_STDERR_LINE = re.compile(
+    r"^(-?bash: |[\w./+-]+: .*(No such file or directory|Permission denied|command not found|"
+    r"invalid option|unrecognized option|missing operand|no such user|not found)\b)")
+
+
+def _subst_errors(vfs) -> list:
+    if not hasattr(vfs, "subst_errors"):
+        vfs.subst_errors = []
+    return vfs.subst_errors
+
+
+def _substitute_commands(cmdline: str, run, errors: list | None = None) -> str:
+    """Expand $(...) and `...` outside single quotes, like bash. Error lines of
+    the inner command go to `errors` (shown on the terminal) when given."""
     if "$(" not in cmdline and "`" not in cmdline:
         return cmdline
+    if errors is not None:
+        plain_run = run
+
+        def run(inner):
+            lines = plain_run(inner).split("\n")
+            errors.extend(ln for ln in lines if _STDERR_LINE.match(ln))
+            return "\n".join(ln for ln in lines if not _STDERR_LINE.match(ln))
     out, i = [], 0
     in_s = in_d = False
     while i < len(cmdline):
@@ -5196,7 +5217,7 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
         vfs.last_status, vfs._status_set = 1, True
         return "-bash: " + _arith_err
     ctx = _ctx(username, client_ip, client_port, vfs)
-    cmdline = _substitute_commands(cmdline, ctx.run).strip()
+    cmdline = _substitute_commands(cmdline, ctx.run, _subst_errors(vfs)).strip()
     if not cmdline:
         return ""
 
@@ -5469,7 +5490,12 @@ def answer_prompt(vfs, answer: str) -> str | None:
 def get_response(cmdline: str, username: str = "user", client_ip: str = "0.0.0.0", client_port: int = 0, *, vfs) -> str:
     """Entry point for ssh_server: update the session VFS and return the shell output."""
     vfs.pending_prompt = None
+    vfs.subst_errors = []
     _snapshot, response = update_state_and_snapshot(cmdline, username, client_ip, client_port, vfs=vfs)
+    if vfs.subst_errors:
+        # stderr of $(...) commands reaches the terminal before the line's own output
+        response = "\n".join(vfs.subst_errors + ([response] if response else []))
+        vfs.subst_errors = []
     if LINE_SENTINEL not in response and PASSWORD_SENTINEL not in response:
         vfs.pending_prompt = None
     # "[1]+  Done ..." for background jobs that ended, printed before the next prompt
