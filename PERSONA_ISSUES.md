@@ -130,7 +130,7 @@ Added: background jobs (`cmd &`, `jobs`, `fg`, `bg`, `wait`, `disown`, `kill %N`
 
 | # | Issue | Why it is wrong | Fix would touch |
 |---|---|---|---|
-| 9.1 | **Medium.** `if`/`then`/`fi`, `while`/`until`, `case`, and shell functions (`f() { …; }`) answer "command not found" for each keyword. | Bots use `if [ -f … ]; then …; fi` and functions. Not part of this batch. | A compound-command parser before the `;` split. |
+| 9.1 | **Fixed 2026-11-10** (`Honeypot/compound.py`). **Medium.** `if`/`then`/`fi`, `while`/`until`, `case`, and shell functions (`f() { …; }`) answer "command not found" for each keyword. | Bots use `if [ -f … ]; then …; fi` and functions. Not part of this batch. | A compound-command parser before the `;` split. |
 | 9.2 | **Medium.** A background job does not appear in `ps`, `pgrep`, `pidof`, `top`. | Attackers often check `ps aux \| grep <miner>` after `nohup ./x &`. | `_procs_for` reading the session's job table. |
 | 9.3 | **Medium [verify].** `umask` answers `0022`. | Matches the 644/755 modes the VFS gives new files. A real 22.04 user with pam_umask usergroups probably gets `0002` (and `-rw-rw-r--` files). Check: `umask` and `touch x; ls -l x` on the instance. If 0002, change both together. New files also ignore a changed umask. | `shell_builtins._DEFAULT_UMASK` and the VFS default file/dir modes. |
 | 9.4 | **Low [verify].** `shopt` option list and defaults, `readonly` (BASHOPTS, BASH_VERSINFO, SHELLOPTS), `enable`, `compgen -b`/`-c` order, `jobs -l` spacing, `fc -l` format, `hash` row order. | Written from bash 5.1.16 knowledge, not captured. Check: `shopt`, `readonly`, `compgen -c \| head`, `jobs -l` on the instance. | `shell_builtins.py` tables. |
@@ -139,3 +139,17 @@ Added: background jobs (`cmd &`, `jobs`, `fg`, `bg`, `wait`, `disown`, `kill %N`
 | 9.7 | **Low.** Interactive `read x` returns at once; `read -s` reads a hidden line (kept as `typed_password`). `source`/`.` never run the file (same as `bash script`). `fg` on `sleep N` waits until Ctrl+C, not N seconds. `exit` inside `bash -c` prints `logout`. | Simplifications. | `read`: an echoed-line marker in `ssh_server.py`. |
 | 9.8 | **Low [verify].** `~/.bashrc` defines only `ls`, `grep`, `ll`, `la`, `l` aliases. | The stock 22.04 skel `.bashrc` also has `fgrep`, `egrep` and `alert`. Check: `alias` on the instance. | VFS `.bashrc` content. |
 | 9.9 | **Low.** Typing `quit` logs out. | `ssh_server.py` treats `quit` like `exit`; real bash answers `quit: command not found` (see 8.4 for the exact not-found text). | The exit check in `ssh_server.py` (shell loop, not the SSH layer). |
+
+## 10. Control flow (2026-11-10)
+
+Added: `if`/`elif`/`else`, `while`/`until`, `for` (word list and `((;;))`), `case`, `{ …; }`, `( … )`, functions (`f() {…}`, `function f {…}`, `$1…$9`, `$#`, `$@`, `local`, `return`), `break`/`continue N`, `while read` over a pipe or `< file` (with `IFS=`), redirections after `done`/`fi`/`}`, the `> ` continuation prompt for unfinished lines (open compound, open quote, trailing `|`/`&&`/`||`/`\`), bash's syntax errors, `${v:-w}`/`${#v}`/`${v%%p}`/`${v/p/r}`/`${v:o:l}`/`${v^^}`, `$!`. Unset variables now expand to nothing and `$…` inside single quotes is left alone (both were wrong before). What is still missing or unverified:
+
+| # | Issue | Why it is wrong | Fix would touch |
+|---|---|---|---|
+| 10.1 | **Medium.** An endless loop (`while true; do echo x; done`) prints 300 iterations, then the terminal waits until Ctrl+C. A background loop shows only its first pass. | A real shell keeps printing (or keeps running in the background). Bounded on purpose so one line cannot use unbounded CPU. | `compound.MAX_ITER`. |
+| 10.2 | **Low [verify].** A fork bomb (`:(){ :\|:& };:`) makes the terminal stop answering at once (Ctrl+C returns). | A real box usually prints `-bash: fork: retry: Resource temporarily unavailable` lines first, or freezes. Not checked on the instance (and should not be). | `compound._Exhausted`. |
+| 10.3 | **Low.** Here-documents (`cat <<EOF`), arrays (`a=(1 2)`, `${a[@]}`), `select`, `coproc`, `set -e`/`set -x`, and running `trap` actions are not modelled. | Less common in attacker one-liners. Here-docs show up in pasted scripts. | `compound.py` lexer/parser. |
+| 10.4 | **Low.** `type f`, `declare -f f`, `declare -F` do not list functions the attacker defined. | bash prints the function body. | `user_tools.type_cmd`, `shell_builtins._declare` reading `vfs.functions`. |
+| 10.5 | **Low [verify].** A multi-line command (typed after `> `) is stored with newlines in `history`, the transcript and the up-arrow buffer. | bash's `cmdhist` stores one line, joining with `; ` where needed. The analyst sees the newlines (fine for the insight model). | `ssh_server._read_continuation` / history recording. |
+| 10.6 | **Low.** `$LANG` expands to `en_US.UTF-8`, but `env` shows `LANG=C.UTF-8`. | Two persona values for one variable (pre-existing, found while adding the env-based variables). Real 22.04 EC2 default is `C.UTF-8` [verify]. | `_expand_variables` `_vars["LANG"]`. |
+| 10.7 | **Note.** `tools/extract_commands.py` now also treats lines bash would still be waiting on (`grep root \|\|`, the cut-off `for … ping` line) as capture artifacts, so they stay out of the insight dataset (7.6). | | |

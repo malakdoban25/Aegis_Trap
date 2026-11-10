@@ -148,6 +148,7 @@ def start_job(vfs, part: str, result: str, status: int, ctx_exists) -> str:
     jobs = _jobs(vfs)
     n = max((j["n"] for j in jobs), default=0) + 1
     pid = _next_pid(vfs)
+    vfs.shell_vars["!"] = str(pid)          # $! = the last background job's pid
     text = " ".join(part.split())
     job = {"n": n, "pid": pid, "cmd": text, "status": status, "end": None,
            "turn": len(vfs.session_history), "state": "Done"}

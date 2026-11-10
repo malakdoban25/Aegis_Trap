@@ -1,3 +1,4 @@
+import fnmatch
 import json
 import math
 import os
@@ -22,6 +23,7 @@ import time_tools  # noqa: F401
 import top_tool  # noqa: F401
 import shell_builtins
 import arith
+import compound
 
 
 PERSONA_DATA = {
@@ -4066,13 +4068,32 @@ def _expand_variables(cmdline: str, vfs, username: str = "ubuntu") -> str:
     }
 
     _vars["?"] = str(getattr(vfs, "last_status", 0))
+    # The login shell's other variables: the persona's environment plus
+    # shell-only ones set by bash and ~/.bashrc [derived].
+    _base = {}
+    for _ln in PERSONA_DATA.get("env", "").split("\n"):
+        _k, _sep, _v = _ln.partition("=")
+        if _sep and "__" not in _v and _k != "_":
+            _base[_k] = _v
+    _base.update({
+        "HISTFILE": "/home/ubuntu/.bash_history", "HISTSIZE": "1000", "HISTFILESIZE": "2000",
+        "HISTCONTROL": "ignoreboth", "IFS": " \t\n", "HOSTTYPE": "x86_64", "OSTYPE": "linux-gnu",
+        "MACHTYPE": "x86_64-pc-linux-gnu", "SHLVL": "1", "#": "0", "@": "", "*": "",
+        "-": "himBHs", "RANDOM": str(random.randint(0, 32767)),
+    })
+    _vars = {**_base, **_vars}
+    _vars["?"] = str(getattr(vfs, "last_status", 0))
     _vars.update(getattr(vfs, "shell_vars", {}))
 
     def _replacer(m):
-        name = m.group(1) or m.group(2)
-        return _vars.get(name, m.group(0))
+        if m.group(1) is not None:
+            return _param_expansion(m.group(1), _vars, vfs)
+        return _vars.get(m.group(2), "")   # unset variables expand to nothing
 
-    expanded = re.sub(r'\$\{([^}]+)\}|\$(\w+|\$|\?)', _replacer, cmdline)
+    # Not inside single quotes (awk '{print $1}' keeps its $1), nor after a backslash.
+    expanded = _outside_single_quotes(
+        cmdline, lambda piece: re.sub(r'(?<!\\)\$\{([^}]+)\}|(?<!\\)\$(\w+|\$|\?|#|@|\*|!)',
+                                      _replacer, piece))
 
     # Quote-aware tilde expansion: ~ or ~/ at a word boundary, not inside quotes
     result = []
@@ -4099,6 +4120,130 @@ def _expand_variables(cmdline: str, vfs, username: str = "ubuntu") -> str:
         i += 1
 
     return "".join(result)
+
+
+def _outside_single_quotes(text: str, fn) -> str:
+    """Apply fn to the parts of text that are not inside '...' (a ' inside
+    "..." does not start a quote)."""
+    out, buf, i, in_d, n = [], [], 0, False, len(text)
+
+    def flush():
+        if buf:
+            out.append(fn("".join(buf)))
+            buf.clear()
+    while i < n:
+        c = text[i]
+        if c == "\\" and i + 1 < n:
+            buf.append(text[i:i + 2])
+            i += 2
+            continue
+        if c == "'" and not in_d:
+            flush()
+            j = text.find("'", i + 1)
+            j = n - 1 if j == -1 else j
+            out.append(text[i:j + 1])
+            i = j + 1
+            continue
+        if c == '"':
+            in_d = not in_d
+        buf.append(c)
+        i += 1
+    flush()
+    return "".join(out)
+
+
+_PARAM_MAX = 4096   # longer values skip pattern operations (bounded work)
+
+
+def _strip_pattern(val: str, pat: str, op: str) -> str:
+    if len(val) > _PARAM_MAX:
+        return val
+    n = len(val)
+    if op == "#":
+        rng = range(0, n + 1)
+    elif op == "##":
+        rng = range(n, -1, -1)
+    elif op == "%":
+        rng = range(n, -1, -1)
+    else:  # %%
+        rng = range(0, n + 1)
+    for i in rng:
+        if op in ("#", "##") and fnmatch.fnmatchcase(val[:i], pat):
+            return val[i:]
+        if op in ("%", "%%") and fnmatch.fnmatchcase(val[i:], pat):
+            return val[:i]
+    return val
+
+
+def _param_expansion(expr: str, variables: dict, vfs) -> str:
+    """${...}: ${#v}, ${v:-w} ${v-w} ${v:=w} ${v:+w} ${v:?w}, ${v#p} ${v##p}
+    ${v%p} ${v%%p}, ${v/p/r} ${v//p/r}, ${v:off:len}, ${v^^} ${v,,}."""
+    def sub(word):
+        return re.sub(r'(?<!\\)\$\{([^}]+)\}|(?<!\\)\$(\w+|\$|\?|#|@|\*|!)',
+                      lambda m: _param_expansion(m.group(1), variables, vfs) if m.group(1) is not None
+                      else variables.get(m.group(2), ""), word).strip("\"'")
+    m = re.fullmatch(r"#(\w+|[@*])", expr)
+    if m:
+        return str(len(variables.get(m.group(1), "")))
+    m = re.match(r"^(\w+|[@*#?$!-])(.*)$", expr, re.S)
+    if not m:
+        return ""
+    name, op = m.groups()
+    val = variables.get(name)
+    if not op:
+        return val or ""
+    for o in (":-", ":=", ":+", ":?", "-", "=", "+", "?"):
+        if op.startswith(o):
+            word = op[len(o):]
+            empty = val is None or (o.startswith(":") and val == "")
+            if o in (":-", "-"):
+                return sub(word) if empty else val
+            if o in (":=", "="):
+                if empty:
+                    val = sub(word)
+                    vfs.shell_vars[name] = val
+                return val
+            if o in (":+", "+"):
+                return "" if empty else sub(word)
+            return val or ""
+    val = val or ""
+    for o in ("##", "#", "%%", "%"):
+        if op.startswith(o):
+            return _strip_pattern(val, sub(op[len(o):]), o)
+    if op.startswith("/"):
+        body = op[1:]
+        every = body.startswith("/")
+        body = body[1:] if every or body[:1] in "#%" else body
+        anchor = op[1] if op[1:2] in "#%" else ""
+        pat, _s, rep = body.partition("/")
+        pat, rep = sub(pat), sub(rep)
+        if not pat or len(val) > _PARAM_MAX:
+            return val
+        rx = fnmatch.translate(pat)[4:-3] if fnmatch.translate(pat).startswith("(?s:") else re.escape(pat)
+        if anchor == "#":
+            rx = "^(?:" + rx + ")"
+        elif anchor == "%":
+            rx = "(?:" + rx + ")$"
+        try:
+            return re.sub(rx, lambda _m: rep, val, count=0 if every else 1)
+        except re.error:
+            return val
+    if op in ("^^", ",,", "^", ","):
+        if op == "^^":
+            return val.upper()
+        if op == ",,":
+            return val.lower()
+        return (val[:1].upper() if op == "^" else val[:1].lower()) + val[1:]
+    m = re.fullmatch(r":\s*(-?\d+)(?::\s*(-?\d+))?", op)
+    if m:
+        off = int(m.group(1))
+        off = max(len(val) + off, 0) if off < 0 else off
+        if m.group(2) is None:
+            return val[off:]
+        ln = int(m.group(2))
+        end = len(val) + ln if ln < 0 else off + ln
+        return val[off:end]
+    return ""
 
 
 def parse_command(cmdline: str) -> dict | None:
@@ -4554,9 +4699,10 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
         # Live session commands (not written to the .bash_history file)
         vfs.session_history.append(cmdline)
 
-    loop = _run_for_loop(cmdline, username, client_ip, client_port, vfs=vfs)
-    if loop is not None:
-        return vfs.snapshot(), loop
+    # if/while/until/for/case/{ }/functions (compound.py); leaves come back here
+    if compound.wants(cmdline, compound.functions(vfs)):
+        text = compound.run(cmdline, _compound_env(username, client_ip, client_port, vfs))
+        return vfs.snapshot(), text
 
     # Quote-aware command sequence detection (; && ||)
     _chain_parts = _split_command_sequence(cmdline)
@@ -4599,6 +4745,46 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
     if not vfs._status_set:
         vfs.last_status = _guess_status(cmdline, response)
     return vfs.snapshot(), response
+
+
+def _compound_env(username, client_ip, client_port, vfs) -> "compound.Env":
+    ctx = _ctx(username, client_ip, client_port, vfs)
+
+    def run(text):
+        _s, out = update_state_and_snapshot(text, username, client_ip, client_port, vfs=vfs,
+                                            _record_history=False, _in_chain=True)
+        return out, vfs.last_status
+
+    def expand_text(text):
+        text = _expand_variables(text, vfs, username)
+        return arith.expand(text, vfs.shell_vars)[0]
+
+    def expand_words(text):
+        text = _substitute_commands(expand_text(text), ctx.run)
+        try:
+            words = shlex.split(text)
+        except ValueError:
+            words = text.split()
+        out = []
+        for w in (x for word in words for x in _brace_expand(word)):
+            globbed = vfs.glob(w) if any(ch in w for ch in "*?[") else []
+            out.extend(globbed or [w])
+        return out
+
+    def write_file(path, text, append):
+        return sys_tools.write_file(ctx, path, sys_tools.as_file(text) if text else "", append)
+
+    def run_piped(text, stdin):
+        stages = text_tools.split_pipeline(text)
+        if not stages:
+            return None
+        return sys_tools.run_pipeline(stages, ctx, stdin=sys_tools.as_file(stdin) if stdin else "")
+
+    def expand_string(text):
+        return _substitute_commands(expand_text(text), ctx.run)
+
+    return compound.Env(vfs, run, expand_words, expand_text, ctx, shell_builtins.start_job,
+                        lambda p: sys_tools.exists(ctx, p), write_file, run_piped, expand_string)
 
 
 def _guess_status(cmdline: str, response: str) -> int:
@@ -4694,7 +4880,6 @@ def _substitute_commands(cmdline: str, run) -> str:
     return "".join(out)
 
 
-_FOR_RE = re.compile(r"^for\s+([A-Za-z_]\w*)\s+in\s+(.*?)\s*;\s*do\s+(.*?)\s*;?\s*done\b\s*(.*)$", re.S)
 _FOR_MAX = 300
 
 
@@ -4710,48 +4895,6 @@ def _brace_expand(word: str) -> list:
         return [x for alt in m.group(1).split(",")
                 for x in _brace_expand(word[:m.start()] + alt + word[m.end():])]
     return [word]
-
-
-def _run_for_loop(cmdline, username, client_ip, client_port, *, vfs):
-    """`for x in LIST; do BODY; done [| filter ...]`: returns the output, or None."""
-    m = _FOR_RE.match(cmdline)
-    if not m:
-        return None
-    var, words, body, rest = m.groups()
-    ctx = _ctx(username, client_ip, client_port, vfs)
-    words = _substitute_commands(words, ctx.run)
-    try:
-        items = [x for w in shlex.split(words) for x in _brace_expand(w)]
-    except ValueError:
-        return "-bash: syntax error: unexpected end of file"
-    expanded = []
-    for it in items:
-        globbed = vfs.glob(it) if any(ch in it for ch in "*?[") else []
-        expanded.extend(globbed or [it])
-    outputs = []
-    pat = re.compile(r"\$\{" + var + r"\}|\$" + var + r"\b")
-    for it in expanded[:_FOR_MAX]:
-        line = pat.sub(lambda _m: it, body)
-        _s, out = update_state_and_snapshot(line, username, client_ip, client_port, vfs=vfs,
-                                            _record_history=False, _in_chain=True)
-        out = sys_tools.strip_sentinels(out)
-        if out:
-            outputs.append(out)
-    text = "\n".join(outputs)
-    rest = rest.strip()
-    vfs.last_status = 0
-    if rest.startswith("|") and not rest.startswith("||"):
-        stages = text_tools.split_pipeline(rest[1:].strip())
-        if stages:
-            res = sys_tools.run_pipeline(stages, ctx, stdin=sys_tools.as_file(text))
-            if res is not None:
-                vfs.last_status = res[1]
-                return res[0]
-    if rest.startswith((";", "&&")):
-        _s, more = update_state_and_snapshot(rest.lstrip(";&").strip(), username, client_ip, client_port,
-                                             vfs=vfs, _record_history=False, _in_chain=True)
-        text = "\n".join(x for x in (text, more) if x)
-    return text
 
 
 _SUB_REDIRECT = re.compile(r"^(\d|&)?(>>?)\s*(\S+)\s*(.*)$", re.S)

@@ -6,6 +6,7 @@ import persona_clock
 import sftp_server
 from bedrock_analyzer import generate_report
 from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL, EXIT_SENTINEL
+from compound import needs_more_input
 import time_tools
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -125,9 +126,14 @@ def _readline_noecho(channel, prompt: str) -> str:
 
 # Returned by _readline_echo for Ctrl+D on an empty line (bash: "logout").
 CTRL_D_LOGOUT = "\x00__CTRL_D__\x00"
+# Returned by _readline_echo for Ctrl+C when the caller asks to tell it apart.
+CTRL_C_ABORT = "\x00__CTRL_C__\x00"
+# A pasted script longer than this is run as far as it got.
+_MAX_CONTINUATION_LINES = 200
 
 
-def _readline_echo(channel, prompt: str, history: list | None = None) -> str | None:
+def _readline_echo(channel, prompt: str, history: list | None = None,
+                   ctrl_c_marker: bool = False) -> str | None:
     """
     Read a line from the SSH channel with echo, in-line cursor movement, and
     up/down history recall. Returns the entered line stripped of leading/trailing
@@ -171,7 +177,7 @@ def _readline_echo(channel, prompt: str, history: list | None = None) -> str | N
         # Ctrl+C: abandon the line, like bash
         if ch == "\x03":
             channel.send("^C\r\n")
-            return ""
+            return CTRL_C_ABORT if ctrl_c_marker else ""
 
         # Ctrl+D: logout on an empty line, otherwise delete the char under the cursor
         if ch == "\x04":
@@ -427,6 +433,25 @@ class SSHServerHandler(paramiko.ServerInterface):
                     username=username, password=password, result=result)
         return paramiko.AUTH_FAILED if result == "REJECTED" else paramiko.AUTH_SUCCESSFUL
 
+    def _read_continuation(self, command: str) -> str | None:
+        """Read "> " lines until the command is complete, like bash's PS2.
+        Returns the joined command, "" if Ctrl+C abandoned it, None on disconnect.
+        Ctrl+D hands the unfinished text on, so bash's "unexpected end of file"
+        error comes from state_manager. Only parsing happens here."""
+        for _ in range(_MAX_CONTINUATION_LINES):
+            joiner = needs_more_input(command)
+            if joiner is None:
+                return command
+            more = _readline_echo(self.channel, "> ", None, ctrl_c_marker=True)
+            if more is None:
+                return None
+            if more == CTRL_C_ABORT:
+                return ""
+            if more == CTRL_D_LOGOUT:
+                return command
+            command = (command[:-1] if joiner == "" else command + joiner) + more
+        return command
+
     def _record_turn(self, command: str, response: str, typed_password: str | None = None) -> None:
         """Append one command/response pair to the in-memory transcript."""
         turn = {
@@ -583,6 +608,14 @@ class SSHServerHandler(paramiko.ServerInterface):
                     break
                 if command == "":
                     continue  # empty line or Ctrl+C: new prompt, like bash
+
+                # Unfinished line (open if/while/for/case/{, open quote, trailing
+                # | && || or \): bash shows its PS2 "> " and reads more lines.
+                command = self._read_continuation(command)
+                if command is None:
+                    break
+                if command == "":
+                    continue
 
                 print("CMD:", _safe(command))
 

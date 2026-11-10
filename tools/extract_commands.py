@@ -251,12 +251,14 @@ def family(command):
 
 
 def _unbalanced(command):
-    """True for lines cut off mid-quote (capture artifacts)."""
+    """True for lines cut off mid-quote or mid-loop (capture artifacts): bash
+    would still be waiting for the rest of the command."""
     try:
         shlex.split(command)
     except ValueError:
         return True
-    return False
+    import compound
+    return compound.needs_more_input(command) is not None
 
 
 # ---------------------------------------------------------------- main
