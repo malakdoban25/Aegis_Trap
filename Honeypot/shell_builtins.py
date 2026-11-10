@@ -21,6 +21,7 @@ from sys_tools import R, HANG_SENTINEL, handler, abspath, can_write
 import user_tools
 
 EXIT_SENTINEL = "\x00__EXIT__\x00"
+LINE_SENTINEL = "\x00__LINE__\x00"
 PASSWORD_SENTINEL = "\x00__PASSWORD__\x00"
 
 _SHELL_PID = 539                      # matches state_manager._SESSION_SHELL_PID
@@ -1116,11 +1117,17 @@ def read_cmd(argv, ctx, stdin):
         for n, v in zip(names or ["REPLY"], first.split(None, max(len(names) - 1, 0))):
             ctx.vfs.shell_vars[n] = v
         return R(status=0 if stdin else 1)
-    if silent:
-        # a hidden line is read from the terminal; ssh_server keeps it as typed_password
-        return R(out=prompt + PASSWORD_SENTINEL)
-    # [verify] an interactive `read` would wait for a line
-    return R(out=prompt)
+    vfs = ctx.vfs
+
+    def got(line):
+        fields = line.split(None, max(len(names) - 1, 0)) if names else [line]
+        for k, n in enumerate(names or ["REPLY"]):
+            vfs.shell_vars[n] = fields[k] if k < len(fields) else ""
+        vfs.last_status = 0
+        return ""
+    # the terminal waits for a line (hidden with -s; ssh_server keeps it as typed_password)
+    vfs.pending_prompt = got
+    return R(out=prompt + (PASSWORD_SENTINEL if silent else LINE_SENTINEL))
 
 
 @handler("mapfile", "readarray")

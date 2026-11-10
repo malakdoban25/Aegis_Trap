@@ -5,7 +5,8 @@ import events
 import persona_clock
 import sftp_server
 from bedrock_analyzer import generate_report
-from state_manager import create_session_vfs, get_response, PASSWORD_SENTINEL, EXIT_SENTINEL
+from state_manager import (create_session_vfs, get_response, answer_prompt, PASSWORD_SENTINEL,
+                           EXIT_SENTINEL, LINE_SENTINEL)
 from compound import needs_more_input
 import time_tools
 
@@ -130,6 +131,8 @@ CTRL_D_LOGOUT = "\x00__CTRL_D__\x00"
 CTRL_C_ABORT = "\x00__CTRL_C__\x00"
 # A pasted script longer than this is run as far as it got.
 _MAX_CONTINUATION_LINES = 200
+# Prompts one command may ask in a row (ssh-keygen asks up to four).
+_MAX_PROMPTS = 20
 
 
 def _readline_echo(channel, prompt: str, history: list | None = None,
@@ -663,16 +666,49 @@ class SSHServerHandler(paramiko.ServerInterface):
                 # Password prompt (polkit, su, passwd): show the text up to the
                 # prompt, read a hidden line like a real tty, then continue.
                 # The typed secret is kept in the transcript as attacker data.
-                typed_password = None
-                if PASSWORD_SENTINEL in response:
-                    before, after = response.split(PASSWORD_SENTINEL, 1)
-                    *head, prompt_line = before.split("\n")
-                    if head:
-                        self.channel.send("\r\n".join(head) + "\r\n")
-                    typed_password = _readline_noecho(self.channel, prompt_line)
-                    self._record_turn(command, before + "\n" + after, typed_password)
-                    if after:
-                        self.channel.send(after.replace("\n", "\r\n") + "\r\n")
+                # A program may also ask for an echoed line (LINE_SENTINEL:
+                # ssh-keygen's file name, `read`, Overwrite (y/n)?); the answer
+                # goes back to it (answer_prompt) and it may ask again.
+                if PASSWORD_SENTINEL in response or LINE_SENTINEL in response:
+                    shown, secrets, gone = "", [], False
+                    for _ in range(_MAX_PROMPTS):
+                        cuts = [(response.find(s), s) for s in (PASSWORD_SENTINEL, LINE_SENTINEL)
+                                if s in response]
+                        if not cuts:
+                            break
+                        pos, kind = min(cuts)
+                        before, after = response[:pos], response[pos + len(kind):]
+                        *head, prompt_line = before.split("\n")
+                        if head:
+                            self.channel.send("\r\n".join(head) + "\r\n")
+                        if kind == PASSWORD_SENTINEL:
+                            answer = _readline_noecho(self.channel, prompt_line)
+                            secrets.append(answer)
+                            shown += before + "\n"
+                        else:
+                            answer = _readline_echo(self.channel, prompt_line, None, ctrl_c_marker=True)
+                            if answer is None:
+                                gone = True
+                                break
+                            if answer in (CTRL_C_ABORT, CTRL_D_LOGOUT):
+                                self.session_vfs.pending_prompt = None
+                                response = ""
+                                break
+                            shown += before + answer + "\n"
+                        nxt = answer_prompt(self.session_vfs, answer)
+                        response = after if nxt is None else nxt
+                    self._record_turn(command, shown + response.replace(EXIT_SENTINEL, ""),
+                                      "\n".join(secrets) if secrets else None)
+                    if gone:
+                        break
+                    ends = EXIT_SENTINEL in response
+                    rest = response.split(EXIT_SENTINEL, 1)[0]
+                    for s in (PASSWORD_SENTINEL, LINE_SENTINEL, "\x00__HANG__\x00"):
+                        rest = rest.replace(s, "")
+                    if rest:
+                        self.channel.send(rest.replace("\n", "\r\n") + "\r\n")
+                    if ends:
+                        break
                     continue
 
                 # The attacker killed their own shell or sshd: print what came

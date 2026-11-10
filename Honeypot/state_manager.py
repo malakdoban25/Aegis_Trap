@@ -24,6 +24,7 @@ import top_tool  # noqa: F401
 import shell_builtins
 import arith
 import compound
+import attacker_tools  # noqa: F401
 
 
 PERSONA_DATA = {
@@ -4814,7 +4815,9 @@ def _ctx(username, client_ip, client_port, vfs) -> "sys_tools.Ctx":
         run=run,
         fs=_text_source(vfs, username, client_ip, client_port),
         log_net=lambda ev: _log_net_request(ev, client_ip, client_port),
-        extra={"absent": _ABSENT_BINARIES, "static": STATIC_RESPONSES.get},
+        extra={"absent": _ABSENT_BINARIES, "static": STATIC_RESPONSES.get,
+               "procs": lambda: _procs_for(username), "parse_signal": _parse_signal,
+               "signal_kills": _signal_kills},
     )
 
 
@@ -5446,11 +5449,31 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
     return _deterministic_fallback(cmdline, client_ip, client_port)
 
 
+LINE_SENTINEL = sys_tools.LINE_SENTINEL
+
+
+def answer_prompt(vfs, answer: str) -> str | None:
+    """The attacker answered a prompt (LINE_SENTINEL / PASSWORD_SENTINEL) that a
+    program is waiting on (ssh-keygen, read, ...). Returns the program's next
+    terminal text (which may ask again), or None if no program was waiting."""
+    fn = getattr(vfs, "pending_prompt", None)
+    vfs.pending_prompt = None
+    if fn is None:
+        return None
+    text = fn(answer)
+    if LINE_SENTINEL not in text and PASSWORD_SENTINEL not in text:
+        vfs.pending_prompt = None
+    return text
+
+
 def get_response(cmdline: str, username: str = "user", client_ip: str = "0.0.0.0", client_port: int = 0, *, vfs) -> str:
     """Entry point for ssh_server: update the session VFS and return the shell output."""
+    vfs.pending_prompt = None
     _snapshot, response = update_state_and_snapshot(cmdline, username, client_ip, client_port, vfs=vfs)
+    if LINE_SENTINEL not in response and PASSWORD_SENTINEL not in response:
+        vfs.pending_prompt = None
     # "[1]+  Done ..." for background jobs that ended, printed before the next prompt
-    if not any(x in response for x in (_HANG_SENTINEL, PASSWORD_SENTINEL, EXIT_SENTINEL)):
+    if not any(x in response for x in (_HANG_SENTINEL, PASSWORD_SENTINEL, EXIT_SENTINEL, LINE_SENTINEL)):
         note = shell_builtins.job_notifications(vfs)
         if note:
             response = response + "\n" + note if response else note

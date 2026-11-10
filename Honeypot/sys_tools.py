@@ -21,9 +21,12 @@ import persona_clock
 import text_tools
 
 HANG_SENTINEL = "\x00__HANG__\x00"
+# Ask the attacker for one echoed line (ssh_server reads it and hands it to
+# vfs.pending_prompt); PASSWORD_SENTINEL does the same without echo.
+LINE_SENTINEL = "\x00__LINE__\x00"
 # The persona clock: Africa/Cairo (persona_clock.py), shared with state_manager.
 PERSONA_TZ = persona_clock.TZ
-_SENTINELS = ("\x00__HANG__\x00", "\x00__PASSWORD__\x00", "\x00__EXIT__\x00")
+_SENTINELS = ("\x00__HANG__\x00", "\x00__PASSWORD__\x00", "\x00__EXIT__\x00", "\x00__LINE__\x00")
 
 
 @dataclass

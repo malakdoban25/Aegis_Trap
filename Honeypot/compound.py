@@ -16,7 +16,7 @@ import shlex
 import arith
 
 HANG = "\x00__HANG__\x00"
-_SENTINELS = ("\x00__HANG__\x00", "\x00__PASSWORD__\x00", "\x00__EXIT__\x00")
+_SENTINELS = ("\x00__HANG__\x00", "\x00__PASSWORD__\x00", "\x00__EXIT__\x00", "\x00__LINE__\x00")
 
 MAX_ITER = 300        # loop iterations per loop
 MAX_READ_ITER = 2000  # `while read` over piped or redirected lines
