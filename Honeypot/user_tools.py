@@ -518,6 +518,11 @@ _KEYWORDS = set("if then else elif fi case esac for select while until do done i
 
 
 def _aliases(ctx):
+    import shell_builtins  # the session's table (alias/unalias change it)
+    return shell_builtins.aliases(ctx.vfs)
+
+
+def _bashrc_aliases(ctx):
     text, _e = ctx.fs.read("/home/ubuntu/.bashrc")
     out = {}
     for ln in (text or "").split("\n"):
@@ -1375,6 +1380,18 @@ def nohup(argv, ctx, stdin):
     if len(argv) < 2:
         return usage_err("nohup", "missing operand", 125)
     out = ctx.run(" ".join(shlex.quote(a) for a in argv[1:]))
+    red = ctx.extra.get("redir") or {}
+    to_terminal = not red.get("out")
+    m = re.match(r"^-?bash: (?:line 1: )?(.+?): (No such file or directory|command not found|Permission denied)$", out)
+    if m:
+        # nohup runs the program itself, so it reports the failure (PERSONA_ISSUES 7.1)
+        why = "No such file or directory" if m.group(2) == "command not found" else m.group(2)
+        head = ("nohup: ignoring input and appending output to 'nohup.out'\n" if to_terminal
+                else "nohup: ignoring input\n")
+        return R(err=f"{head}nohup: failed to run command '{argv[1]}': {why}",
+                 status=126 if why == "Permission denied" else 127)
+    if not to_terminal:
+        return R(out=out, err="nohup: ignoring input")
     if out:
         write_file(ctx, "nohup.out", out + "\n", append=True)
     return R(err="nohup: ignoring input and appending output to 'nohup.out'")

@@ -247,7 +247,11 @@ def run_line(cmdline: str, ctx):
         if e:
             return f"-bash: {red['inp']}: {e}", 1
         stdin = content
-    res = call(argv, ctx, stdin)
+    ctx.extra["redir"] = red   # e.g. nohup writes nohup.out only when stdout is the terminal
+    try:
+        res = call(argv, ctx, stdin)
+    finally:
+        ctx.extra.pop("redir", None)
     if res is None:
         return None
     return render(ctx, res, red), res.status

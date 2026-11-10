@@ -20,6 +20,8 @@ import net_cmds  # noqa: F401
 import archive_tools  # noqa: F401
 import time_tools  # noqa: F401
 import top_tool  # noqa: F401
+import shell_builtins
+import arith
 
 
 PERSONA_DATA = {
@@ -1883,7 +1885,7 @@ def _substitute_pids(cmdline: str, username: str) -> str:
     return re.sub(r"`([^`]*)`", lambda m: run(m.group(1)), cmdline)
 
 
-def _fmt_kill(cmdline: str, username: str) -> str:
+def _fmt_kill(cmdline: str, username: str, vfs=None) -> str:
     """bash's kill builtin against the persona's process table."""
     parsed = text_tools.strip_redirects(_substitute_pids(cmdline, username))
     if parsed is None:
@@ -1918,6 +1920,12 @@ def _fmt_kill(cmdline: str, username: str) -> str:
     procs = {pid: user for pid, user, _c, _a in _procs_for(username)}
     errors, session_ends = [], False
     for a in args:
+        if vfs is not None:
+            handled, job_err = shell_builtins.signal_job(vfs, a, sig)
+            if handled:
+                if job_err:
+                    errors.append(job_err)
+                continue
         if a.startswith("%"):
             errors.append(f"-bash: kill: {a}: no such job")
         elif not re.fullmatch(r"-?\d+", a):
@@ -3404,7 +3412,7 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
             if text_tools.split_pipeline(_line) != [_line]:
                 return None
             if _base == "kill":
-                return _fmt_kill(_line, username)
+                return _fmt_kill(_line, username, vfs)
             _pp = text_tools.strip_redirects(_line)
             if _pp is None:
                 return None
@@ -4274,8 +4282,20 @@ def _split_command_sequence(cmdline: str) -> list | None:
     i = 0
     depth = 0  # inside ( ... ) or $( ... ): separators belong to the group
     has_separator = False
+    in_cond = False  # inside [[ ... ]]: && and || are part of the test
+    bg = [False]
     while i < len(cmdline):
         c = cmdline[i]
+        if not in_single and not in_double and not depth:
+            at_word = i == 0 or cmdline[i - 1] in " \t;&|("
+            if not in_cond and cmdline.startswith("[[", i) and at_word:
+                in_cond = True
+            elif in_cond and cmdline.startswith("]]", i):
+                in_cond = False
+        if in_cond and c in ";&|" and not in_single and not in_double:
+            current.append(c)
+            i += 1
+            continue
         if c in "()" and not in_single and not in_double:
             depth = depth + 1 if c == "(" else max(depth - 1, 0)
             current.append(c)
@@ -4306,6 +4326,7 @@ def _split_command_sequence(cmdline: str) -> list | None:
             has_separator = True
             parts.append("".join(current).strip())
             ops.append(";")
+            bg.append(False)
             current = []
             i += 1
             continue
@@ -4314,8 +4335,21 @@ def _split_command_sequence(cmdline: str) -> list | None:
             has_separator = True
             parts.append("".join(current).strip())
             ops.append(c * 2)
+            bg.append(False)
             current = []
             i += 2
+            continue
+        elif (c == '&' and not in_single and not in_double
+              and not (i > 0 and cmdline[i - 1] in "<>|")
+              and not (i + 1 < len(cmdline) and cmdline[i + 1] == ">")):
+            # `cmd &`: a background job; the next command follows at once
+            has_separator = True
+            parts.append("".join(current).strip())
+            bg[-1] = True
+            ops.append(";")
+            bg.append(False)
+            current = []
+            i += 1
             continue
         else:
             current.append(c)
@@ -4323,7 +4357,7 @@ def _split_command_sequence(cmdline: str) -> list | None:
     parts.append("".join(current).strip())
     if not has_separator:
         return None
-    return [(op, p) for op, p in zip(ops, parts) if p]
+    return [(op, p, b) for op, p, b in zip(ops, parts, bg) if p]
 
 
 # File commands whose unquoted wildcard arguments are expanded shell-style.
@@ -4529,19 +4563,32 @@ def update_state_and_snapshot(cmdline: str, username: str = "user", client_ip: s
     if _chain_parts is not None:
         combined_output = []
         status = 0
-        for op, part in _chain_parts:
+        _alone = len(_chain_parts) == 1
+        for op, part, background in _chain_parts:
             if (op == "&&" and status != 0) or (op == "||" and status == 0):
                 continue
             _snap, result = update_state_and_snapshot(
-                part, username, client_ip, client_port, vfs=vfs, _record_history=False, _in_chain=True
+                part, username, client_ip, client_port, vfs=vfs, _record_history=False,
+                _in_chain=not (_alone and background)
             )
             status = vfs.last_status
+            if background:
+                _bctx = _ctx(username, client_ip, client_port, vfs)
+                result = shell_builtins.start_job(
+                    vfs, part, result, status, lambda p: sys_tools.exists(_bctx, p))
+                status = vfs.last_status = 0
             if result:
                 combined_output.append(result)
             if EXIT_SENTINEL in result or result.endswith(_HANG_SENTINEL):
                 break
         vfs.last_status = status
         return vfs.snapshot(), "\n".join(combined_output) if combined_output else ""
+
+    _am = re.fullmatch(r"\(\((.*)\)\)", cmdline, re.S)
+    if _am:
+        text, vfs.last_status = shell_builtins.run_arith_command(
+            _expand_variables(_am.group(1), vfs, username), vfs)
+        return vfs.snapshot(), text
 
     sub = _run_subshell(cmdline, username, client_ip, client_port, vfs=vfs)
     if sub is not None:
@@ -4987,6 +5034,7 @@ def _touch(raw: str, vfs, username: str) -> str:
 
 def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *, vfs, _in_chain: bool) -> str:
     """One command (no ; && ||): returns its terminal text."""
+    cmdline = shell_builtins.expand_alias(cmdline, vfs)
     # Detect unmatched quotes before dispatch
     try:
         shlex.split(cmdline)
@@ -4997,6 +5045,10 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
 
     # Expand shell variables, then $(...) / `...` command substitution
     cmdline = _expand_variables(cmdline, vfs, username)
+    cmdline, _arith_err = arith.expand(cmdline, vfs.shell_vars)
+    if _arith_err:
+        vfs.last_status, vfs._status_set = 1, True
+        return "-bash: " + _arith_err
     ctx = _ctx(username, client_ip, client_port, vfs)
     cmdline = _substitute_commands(cmdline, ctx.run).strip()
     if not cmdline:
@@ -5048,6 +5100,13 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
     text_resp = _run_text_pipeline(cmdline, username, client_ip, client_port, vfs=vfs, in_chain=_in_chain)
     if text_resp is not None:
         return text_resp
+
+    # `[[ a && b ]]`: the && inside the test is not a list operator
+    if cmd == "[[":
+        _res = sys_tools.run_line(cmdline, ctx)
+        if _res is not None:
+            vfs.last_status, vfs._status_set = _res[1], True
+            return _res[0]
 
     # ===== Generic command families (sys_tools handlers) and pipelines into them =====
     _stages = text_tools.split_pipeline(cmdline)
@@ -5171,8 +5230,22 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
         return resp
 
     if cmd == "echo":
-        resp = vfs.do_echo(flags, args, username)
-        return resp if resp else ""
+        # bash's echo takes only leading -n/-e/-E words as options; every
+        # other word (`-3`, `a -b`) is printed in place.
+        try:
+            _words = shlex.split(parsed["raw"])[1:]
+        except ValueError:
+            _words = args
+        _escape = False
+        while _words and re.fullmatch(r"-[neE]+", _words[0]):
+            _escape = _words[0].rfind("e") > _words[0].rfind("E")
+            _words = _words[1:]
+        if not _words:
+            return "" if re.search(r"^echo\s+-[neE]*n", parsed["raw"]) else "\n"
+        resp = " ".join(_words)
+        if _escape:
+            resp = shell_builtins._escapes(resp, True)[0]
+        return resp
 
     # find: file_tools.find (registered in sys_tools.HANDLERS) answers it above.
 
@@ -5233,4 +5306,9 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
 def get_response(cmdline: str, username: str = "user", client_ip: str = "0.0.0.0", client_port: int = 0, *, vfs) -> str:
     """Entry point for ssh_server: update the session VFS and return the shell output."""
     _snapshot, response = update_state_and_snapshot(cmdline, username, client_ip, client_port, vfs=vfs)
+    # "[1]+  Done ..." for background jobs that ended, printed before the next prompt
+    if not any(x in response for x in (_HANG_SENTINEL, PASSWORD_SENTINEL, EXIT_SENTINEL)):
+        note = shell_builtins.job_notifications(vfs)
+        if note:
+            response = response + "\n" + note if response else note
     return response

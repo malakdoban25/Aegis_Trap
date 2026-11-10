@@ -37,7 +37,9 @@ _DAY_MONTH = re.compile(
 def normalize(text: str) -> str:
     # Africa/Cairo switches EET <-> EEST with the season of the run date.
     text = re.sub(r"\bEEST\b", "EET", text)
-    return re.sub(r"\d+", "0", _DAY_MONTH.sub("Xxx", text))
+    text = re.sub(r"\d+", "0", _DAY_MONTH.sub("Xxx", text))
+    # `date` pads a one-digit day ("Nov  5"), so the width changes on the 10th
+    return re.sub(r"(?<=Xxx)  (?=0 )", " ", text)
 
 
 # Login history is generated from an RNG seeded with the fake boot time, which
