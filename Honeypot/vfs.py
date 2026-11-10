@@ -240,7 +240,7 @@ class VirtualFileSystem:
             "_apt:x:105:65534::/nonexistent:/usr/sbin/nologin\n"
             "uuidd:x:106:112::/run/uuidd:/usr/sbin/nologin\n"
             "tcpdump:x:107:113::/nonexistent:/usr/sbin/nologin\n"
-            "landscape:x:108:115::/var/lib/landscape:/usr/sbin/nologin\n"
+            "landscape:x:108:115::/var/lib/landscape:/usr/sbin/nologin\n_chrony:x:109:118:Chrony daemon,,,:/var/lib/chrony:/usr/sbin/nologin\n"
             "ubuntu:x:1000:1000:,,,:/home/ubuntu:/bin/bash"
         )
         etc.contents["group"] = (
@@ -300,6 +300,7 @@ class VirtualFileSystem:
             "landscape:x:115:\n"
             "admin:x:116:\n"
             "netdev:x:117:ubuntu\n"
+            "_chrony:x:118:\n"
             "ubuntu:x:1000:"
         )
         etc.contents["issue"] = "Ubuntu 22.04.5 LTS \\n \\l\n"
@@ -812,6 +813,9 @@ class VirtualFileSystem:
             # libc-bin, procps, bsdutils/util-linux, bsdextrautils [verify], binutils
             "getconf", "locale", "pwdx", "renice", "rev", "column", "hexdump", "hd",
             "strings",
+            # Batch D: chrony, cloud-init, cloud-guest-utils, systemd-resolved, dpkg, sysstat
+            "chronyc", "cloud-init", "ec2metadata", "resolvectl", "systemd-resolve",
+            "update-alternatives", "iostat", "mpstat",
         ]
         system_bins = [
             "agetty", "badblocks", "blkid", "blockdev", "capsh", "cfdisk",
@@ -829,7 +833,7 @@ class VirtualFileSystem:
             "setcap", "shutdown", "sshd", "start-stop-daemon", "sulogin",
             "swaplabel", "swapoff", "swapon", "sysctl", "telinit", "tune2fs",
             "ufw", "umount", "unix_chkpwd", "update-grub", "useradd", "userdel",
-            "usermod", "visudo", "wipefs", "zramctl", "rsyslogd", "cron",
+            "usermod", "visudo", "wipefs", "zramctl", "rsyslogd", "cron", "chronyd",
             "atd",
         ]
         r.subdirs["bin"].files.update(user_bins)
@@ -944,6 +948,16 @@ class VirtualFileSystem:
                                                          _id_rng.randbytes)
         ssh_dir.files.add("id_rsa.pub")
         ssh_dir.contents["id_rsa.pub"] = ssh_keys.public_line(_id_blob, _id_name, "ubuntu@ip-172-31-37-204")
+
+        # ── machine-id (systemd): one stable value; dbus reads it through a link ──
+        import system_tools
+        etc.files.add("machine-id")
+        etc.contents["machine-id"] = system_tools.MACHINE_ID
+        etc.file_modes["machine-id"] = "-r--r--r--"
+        dbus_dir = r.subdirs["var"].subdirs["lib"].subdirs.setdefault("dbus", Directory())
+        dbus_dir.files.add("machine-id")
+        dbus_dir.link_targets["machine-id"] = "/etc/machine-id"
+        dbus_dir.file_modes["machine-id"] = "lrwxrwxrwx"
 
         # ── /proc/ (left intentionally minimal — persona tier answers /proc reads) ──
 

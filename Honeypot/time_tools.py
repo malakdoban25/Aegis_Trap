@@ -198,7 +198,7 @@ def timedatectl(argv, ctx, stdin):
                      f"                 RTC time: {strftime('%a %Y-%m-%d %H:%M:%S', utc)}\n"
                      f"                Time zone: {TZ_NAME} ({now.tzname()}, {_offset(now)})\n"
                      "System clock synchronized: yes\n"
-                     "              NTP service: active\n"
+                     "              NTP service: n/a\n"
                      "          RTC in local TZ: no")  # [verify] systemd 249 layout
     if sub == "show":
         return R(out=f"Timezone={TZ_NAME}\nLocalRTC=no\nCanNTP=yes\nNTP=yes\nNTPSynchronized=yes\n"

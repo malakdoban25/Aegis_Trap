@@ -6,6 +6,7 @@ import persona_clock
 import sftp_server
 from bedrock_analyzer import generate_report
 from state_manager import (create_session_vfs, get_response, answer_prompt, PASSWORD_SENTINEL,
+                           sudo_non_interactive,
                            EXIT_SENTINEL, LINE_SENTINEL)
 from compound import needs_more_input
 import time_tools
@@ -667,7 +668,8 @@ class SSHServerHandler(paramiko.ServerInterface):
 
                 # Interactive sudo: simulate 3 password attempts before failing
                 cmd_first = command.strip().split()[0] if command.strip() else ""
-                if cmd_first == "sudo" and command.strip() not in _SUDO_NONINTERACTIVE:
+                if cmd_first == "sudo" and command.strip() not in _SUDO_NONINTERACTIVE \
+                        and not sudo_non_interactive(command):
                     for attempt in range(3):
                         _readline_noecho(self.channel, f"[sudo] password for {self.username}: ")
                         if attempt < 2:

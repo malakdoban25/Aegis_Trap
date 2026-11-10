@@ -1,4 +1,5 @@
 import fnmatch
+import hashlib
 import json
 import math
 import os
@@ -26,6 +27,7 @@ import arith
 import compound
 import attacker_tools  # noqa: F401
 import core_tools  # noqa: F401  (after user_tools: owns timeout)
+import system_tools
 
 
 PERSONA_DATA = {
@@ -38,7 +40,7 @@ PERSONA_DATA = {
     'bin_uname_smr': 'Linux 6.8.0-1046-aws x86_64',
     'capsh_print': "Current: =\nBounding set =cap_chown,cap_dac_override,cap_dac_read_search,cap_fowner,cap_fsetid,cap_kill,cap_setgid,cap_setuid,cap_setpcap,cap_linux_immutable,cap_net_bind_service,cap_net_broadcast,cap_net_admin,cap_net_raw,cap_ipc_lock,cap_ipc_owner,cap_sys_module,cap_sys_rawio,cap_sys_chroot,cap_sys_ptrace,cap_sys_pacct,cap_sys_admin,cap_sys_boot,cap_sys_nice,cap_sys_resource,cap_sys_time,cap_sys_tty_config,cap_mknod,cap_lease,cap_audit_write,cap_audit_control,cap_setfcap,cap_mac_override,cap_mac_admin,cap_syslog,cap_wake_alarm,cap_block_suspend,cap_audit_read,cap_perfmon,cap_bpf,cap_checkpoint_restore\nAmbient set =\nCurrent IAB: \nSecurebits: 00/0x0/1'b0\n secure-noroot: no (unlocked)\n secure-no-suid-fixup: no (unlocked)\n secure-keep-caps: no (unlocked)\n secure-no-ambient-raise: no (unlocked)\nuid=1000(ubuntu) euid=1000(ubuntu)\ngid=1000(ubuntu)\ngroups=4(adm),20(dialout),24(cdrom),25(floppy),27(sudo),29(audio),30(dip),44(video),46(plugdev),117(netdev),1000(ubuntu)\nGuessed mode: UNCERTAIN (0)",
     'clear': '\x1b[H\x1b[2J',
-    'cut_passwd': 'root\ndaemon\nbin\nsys\nsync\ngames\nman\nlp\nmail\nnews\nuucp\nproxy\nwww-data\nbackup\nlist\nirc\ngnats\nnobody\nsystemd-network\nsystemd-resolve\nmessagebus\nsystemd-timesync\nsyslog\n_apt\nuuidd\ntcpdump\nlandscape\nubuntu',
+    'cut_passwd': 'root\ndaemon\nbin\nsys\nsync\ngames\nman\nlp\nmail\nnews\nuucp\nproxy\nwww-data\nbackup\nlist\nirc\ngnats\nnobody\nsystemd-network\nsystemd-resolve\nmessagebus\nsystemd-timesync\nsyslog\n_apt\nuuidd\ntcpdump\nlandscape\n_chrony\nubuntu',
     'date': 'Wed Feb 25 16:42:11 EET 2026',
     'date_R': 'Wed, 25 Feb 2026 16:42:11 +0200',
     'date_epoch': '1772030531',
@@ -444,7 +446,7 @@ PWD=/home/ubuntu
 SSH_CONNECTION=__ATTACKER_IP__ __ATTACKER_PORT__ 172.31.37.204 22
 XDG_DATA_DIRS=/usr/local/share:/usr/share:/var/lib/snapd/desktop""",
     'etc_debian_version': 'bookworm/sid',
-    'etc_group': 'root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nadm:x:4:syslog,ubuntu\ntty:x:5:\ndisk:x:6:\nlp:x:7:\nmail:x:8:\nnews:x:9:\nuucp:x:10:\nman:x:12:\nproxy:x:13:\nkmem:x:15:\ndialout:x:20:ubuntu\nfax:x:21:\nvoice:x:22:\ncdrom:x:24:ubuntu\nfloppy:x:25:ubuntu\ntape:x:26:\nsudo:x:27:ubuntu\naudio:x:29:ubuntu\ndip:x:30:ubuntu\nwww-data:x:33:\nbackup:x:34:\noperator:x:37:\nlist:x:38:\nirc:x:39:\nsrc:x:40:\ngnats:x:41:\nshadow:x:42:\nutmp:x:43:\nvideo:x:44:ubuntu\nsasl:x:45:\nplugdev:x:46:ubuntu\nstaff:x:50:\ngames:x:60:\nusers:x:100:\nnogroup:x:65534:\nsystemd-journal:x:101:\nsystemd-network:x:102:\nsystemd-resolve:x:103:\ncrontab:x:104:\nmessagebus:x:105:\nsystemd-timesync:x:106:\ninput:x:107:\nsgx:x:108:\nkvm:x:109:\nrender:x:110:\nsyslog:x:111:\nuuidd:x:112:\ntcpdump:x:113:\n_ssh:x:114:\nlandscape:x:115:\nadmin:x:116:\nnetdev:x:117:ubuntu\nubuntu:x:1000:',
+    'etc_group': 'root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nadm:x:4:syslog,ubuntu\ntty:x:5:\ndisk:x:6:\nlp:x:7:\nmail:x:8:\nnews:x:9:\nuucp:x:10:\nman:x:12:\nproxy:x:13:\nkmem:x:15:\ndialout:x:20:ubuntu\nfax:x:21:\nvoice:x:22:\ncdrom:x:24:ubuntu\nfloppy:x:25:ubuntu\ntape:x:26:\nsudo:x:27:ubuntu\naudio:x:29:ubuntu\ndip:x:30:ubuntu\nwww-data:x:33:\nbackup:x:34:\noperator:x:37:\nlist:x:38:\nirc:x:39:\nsrc:x:40:\ngnats:x:41:\nshadow:x:42:\nutmp:x:43:\nvideo:x:44:ubuntu\nsasl:x:45:\nplugdev:x:46:ubuntu\nstaff:x:50:\ngames:x:60:\nusers:x:100:\nnogroup:x:65534:\nsystemd-journal:x:101:\nsystemd-network:x:102:\nsystemd-resolve:x:103:\ncrontab:x:104:\nmessagebus:x:105:\nsystemd-timesync:x:106:\ninput:x:107:\nsgx:x:108:\nkvm:x:109:\nrender:x:110:\nsyslog:x:111:\nuuidd:x:112:\ntcpdump:x:113:\n_ssh:x:114:\nlandscape:x:115:\nadmin:x:116:\nnetdev:x:117:ubuntu\n_chrony:x:118:\nubuntu:x:1000:',
     'etc_hostname': 'ip-172-31-37-204',
     'etc_hosts': """127.0.0.1 localhost
 127.0.1.1 ip-172-31-37-204
@@ -461,7 +463,7 @@ ff02::3 ip6-allhosts""",
     'etc_login_defs': '#\n# /etc/login.defs - Configuration control definitions for the login package.\n#\n# Three items must be defined:  MAIL_DIR, ENV_SUPATH, and ENV_PATH.\n# If unspecified, some arbitrary (and possibly incorrect) value will\n# be assumed.  All other items are optional - if not specified then\n# the described action or option will be inhibited.\n#\n# Comment lines (lines beginning with "#") and blank lines are ignored.\n#\n# Modified for Linux.  --marekm\n\n# REQUIRED for useradd/userdel/usermod\n#   Directory where mailboxes reside, _or_ name of file, relative to the\n#   home directory.  If you _do_ define MAIL_DIR and MAIL_FILE,\n#   MAIL_DIR takes precedence.\n#\n#   Essentially:\n#      - MAIL_DIR defines the location of users mail spool files\n#        (for mbox use) by appending the username to MAIL_DIR as defined\n#        below.\n#      - MAIL_FILE defines the location of the users mail spool files as the\n#        fully-qualified filename obtained by prepending the user home\n#        directory before $MAIL_FILE\n#\n# NOTE: This is no more used for setting up users MAIL environment variable\n#       which is, starting from shadow 4.0.12-1 in Debian, entirely the\n#       job of the pam_mail PAM modules\n#       See default PAM configuration files provided for\n#       login, su, etc.\n#\n# This is a temporary situation: setting these variables will soon\n# move to /etc/default/useradd and the variables will then be\n# no more supported\nMAIL_DIR        /var/mail\n#MAIL_FILE      .mail\n\n#\n# Enable logging and display of /var/log/faillog login failure info.\n# This option conflicts with the pam_tally PAM module.\n#\nFAILLOG_ENAB\t\tyes\n\n#\n# Enable display of unknown usernames when login failures are recorded.\n#\n# WARNING: Unknown usernames may become world readable. \n# See #290803 and #298773 for details about how this could become a security\n# concern\nLOG_UNKFAIL_ENAB\tno\n\n#\n# Enable logging of successful logins\n#\nLOG_OK_LOGINS\t\tno\n\n#\n# Enable "syslog" logging of su activity - in addition to sulog file logging.\n# SYSLOG_SG_ENAB does the same for newgrp and sg.\n#\nSYSLOG_SU_ENAB\t\tyes\nSYSLOG_SG_ENAB\t\tyes\n\n#\n# If defined, all su activity is logged to this file.\n#\n#SULOG_FILE\t/var/log/sulog\n\n#\n# If defined, file which maps tty line to TERM environment parameter.\n# Each line of the file is in a format something like "vt100  tty01".\n#\n#TTYTYPE_FILE\t/etc/ttytype\n\n#\n# If defined, login failures will be logged here in a utmp format\n# last, when invoked as lastb, will read /var/log/btmp, so...\n#\nFTMP_FILE\t/var/log/btmp\n\n#\n# If defined, the command name to display when running "su -".  For\n# example, if this is defined as "su" then a "ps" will display the\n# command is "-su".  If not defined, then "ps" would display the\n# name of the shell actually being run, e.g. something like "-sh".\n#\nSU_NAME\t\tsu\n\n#\n# If defined, file which inhibits all the usual chatter during the login\n# sequence.  If a full pathname, then hushed mode will be enabled if the\n# user\'s name or shell are found in the file.  If not a full pathname, then\n# hushed mode will be enabled if the file exists in the user\'s home directory.\n#\nHUSHLOGIN_FILE\t.hushlogin\n#HUSHLOGIN_FILE\t/etc/hushlogins\n\n#\n# *REQUIRED*  The default PATH settings, for superuser and normal users.\n#\n# (they are minimal, add the rest in the shell startup files)\nENV_SUPATH\tPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nENV_PATH\tPATH=/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games\n\n#\n# Terminal permissions\n#\n#\tTTYGROUP\tLogin tty will be assigned this group ownership.\n#\tTTYPERM\t\tLogin tty will be set to this permission.\n#\n# If you have a "write" program which is "setgid" to a special group\n# which owns the terminals, define TTYGROUP to the group number and\n# TTYPERM to 0620.  Otherwise leave TTYGROUP commented out and assign\n# TTYPERM to either 622 or 600.\n#\n# In Debian /usr/bin/bsd-write or similar programs are setgid tty\n# However, the default and recommended value for TTYPERM is still 0600\n# to not allow anyone to write to anyone else console or terminal\n\n# Users can still allow other people to write them by issuing \n# the "mesg y" command.\n\nTTYGROUP\ttty\nTTYPERM\t\t0600\n\n#\n# Login configuration initializations:\n#\n#\tERASECHAR\tTerminal ERASE character (\'\\010\' = backspace).\n#\tKILLCHAR\tTerminal KILL character (\'\\025\' = CTRL/U).\n#\tUMASK\t\tDefault "umask" value.\n#\n# The ERASECHAR and KILLCHAR are used only on System V machines.\n# \n# UMASK is the default umask value for pam_umask and is used by\n# useradd and newusers to set the mode of the new home directories.\n# 022 is the "historical" value in Debian for UMASK\n# 027, or even 077, could be considered better for privacy\n# There is no One True Answer here : each sysadmin must make up his/her\n# mind.\n#\n# If USERGROUPS_ENAB is set to "yes", that will modify this UMASK default value\n# for private user groups, i. e. the uid is the same as gid, and username is\n# the same as the primary group name: for these, the user permissions will be\n# used as group permissions, e. g. 022 will become 002.\n#\n# Prefix these values with "0" to get octal, "0x" to get hexadecimal.\n#\nERASECHAR\t0177\nKILLCHAR\t025\nUMASK\t\t022\n\n# HOME_MODE is used by useradd(8) and newusers(8) to set the mode for new\n# home directories.\n# If HOME_MODE is not set, the value of UMASK is used to create the mode.\nHOME_MODE\t0750\n\n#\n# Password aging controls:\n#\n#\tPASS_MAX_DAYS\tMaximum number of days a password may be used.\n#\tPASS_MIN_DAYS\tMinimum number of days allowed between password changes.\n#\tPASS_WARN_AGE\tNumber of days warning given before a password expires.\n#\nPASS_MAX_DAYS\t99999\nPASS_MIN_DAYS\t0\nPASS_WARN_AGE\t7\n\n#\n# Min/max values for automatic uid selection in useradd\n#\nUID_MIN\t\t\t 1000\nUID_MAX\t\t\t60000\n# System accounts\n#SYS_UID_MIN\t\t  100\n#SYS_UID_MAX\t\t  999\n\n#\n# Min/max values for automatic gid selection in groupadd\n#\nGID_MIN\t\t\t 1000\nGID_MAX\t\t\t60000\n# System accounts\n#SYS_GID_MIN\t\t  100\n#SYS_GID_MAX\t\t  999\n\n#\n# Max number of login retries if password is bad. This will most likely be\n# overriden by PAM, since the default pam_unix module has it\'s own built\n# in of 3 retries. However, this is a safe fallback in case you are using\n# an authentication module that does not enforce PAM_MAXTRIES.\n#\nLOGIN_RETRIES\t\t5\n\n#\n# Max time in seconds for login\n#\nLOGIN_TIMEOUT\t\t60\n\n#\n# Which fields may be changed by regular users using chfn - use\n# any combination of letters "frwh" (full name, room number, work\n# phone, home phone).  If not defined, no changes are allowed.\n# For backward compatibility, "yes" = "rwh" and "no" = "frwh".\n# \nCHFN_RESTRICT\t\trwh\n\n#\n# Should login be allowed if we can\'t cd to the home directory?\n# Default in no.\n#\nDEFAULT_HOME\tyes\n\n#\n# If defined, this command is run when removing a user.\n# It should remove any at/cron/print jobs etc. owned by\n# the user to be removed (passed as the first argument).\n#\n#USERDEL_CMD\t/usr/sbin/userdel_local\n\n#\n# Enable setting of the umask group bits to be the same as owner bits\n# (examples: 022 -> 002, 077 -> 007) for non-root users, if the uid is\n# the same as gid, and username is the same as the primary group name.\n#\n# If set to yes, userdel will remove the user\'s group if it contains no\n# more members, and useradd will create by default a group with the name\n# of the user.\n#\nUSERGROUPS_ENAB yes\n\n#\n# Instead of the real user shell, the program specified by this parameter\n# will be launched, although its visible name (argv[0]) will be the shell\'s.\n# The program may do whatever it wants (logging, additional authentification,\n# banner, ...) before running the actual shell.\n#\n# FAKE_SHELL /bin/fakeshell\n\n#\n# If defined, either full pathname of a file containing device names or\n# a ":" delimited list of device names.  Root logins will be allowed only\n# upon these devices.\n#\n# This variable is used by login and su.\n#\n#CONSOLE\t/etc/consoles\n#CONSOLE\tconsole:tty01:tty02:tty03:tty04\n\n#\n# List of groups to add to the user\'s supplementary group set\n# when logging in on the console (as determined by the CONSOLE\n# setting).  Default is none.\n#\n# Use with caution - it is possible for users to gain permanent\n# access to these groups, even when not logged in on the console.\n# How to do it is left as an exercise for the reader...\n#\n# This variable is used by login and su.\n#\n#CONSOLE_GROUPS\t\tfloppy:audio:cdrom\n\n#\n# If set to "yes", new passwords will be encrypted using the MD5-based\n# algorithm compatible with the one used by recent releases of FreeBSD.\n# It supports passwords of unlimited length and longer salt strings.\n# Set to "no" if you need to copy encrypted passwords to other systems\n# which don\'t understand the new algorithm.  Default is "no".\n#\n# This variable is deprecated. You should use ENCRYPT_METHOD.\n#\n#MD5_CRYPT_ENAB\tno\n\n#\n# If set to MD5 , MD5-based algorithm will be used for encrypting password\n# If set to SHA256, SHA256-based algorithm will be used for encrypting password\n# If set to SHA512, SHA512-based algorithm will be used for encrypting password\n# If set to DES, DES-based algorithm will be used for encrypting password (default)\n# Overrides the MD5_CRYPT_ENAB option\n#\n# Note: It is recommended to use a value consistent with\n# the PAM modules configuration.\n#\nENCRYPT_METHOD SHA512\n\n#\n# Only used if ENCRYPT_METHOD is set to SHA256 or SHA512.\n#\n# Define the number of SHA rounds.\n# With a lot of rounds, it is more difficult to brute forcing the password.\n# But note also that it more CPU resources will be needed to authenticate\n# users.\n#\n# If not specified, the libc will choose the default number of rounds (5000).\n# The values must be inside the 1000-999999999 range.\n# If only one of the MIN or MAX values is set, then this value will be used.\n# If MIN > MAX, the highest value will be used.\n#\n# SHA_CRYPT_MIN_ROUNDS 5000\n# SHA_CRYPT_MAX_ROUNDS 5000\n\n################# OBSOLETED BY PAM ##############\n#\t\t\t\t\t\t#\n# These options are now handled by PAM. Please\t#\n# edit the appropriate file in /etc/pam.d/ to\t#\n# enable the equivelants of them.\n#\n###############\n\n#MOTD_FILE\n#DIALUPS_CHECK_ENAB\n#LASTLOG_ENAB\n#MAIL_CHECK_ENAB\n#OBSCURE_CHECKS_ENAB\n#PORTTIME_CHECKS_ENAB\n#SU_WHEEL_ONLY\n#CRACKLIB_DICTPATH\n#PASS_CHANGE_TRIES\n#PASS_ALWAYS_WARN\n#ENVIRON_FILE\n#NOLOGINS_FILE\n#ISSUE_FILE\n#PASS_MIN_LEN\n#PASS_MAX_LEN\n#ULIMIT\n#ENV_HZ\n#CHFN_AUTH\n#CHSH_AUTH\n#FAIL_DELAY\n\n################# OBSOLETED #######################\n#\t\t\t\t\t\t  #\n# These options are no more handled by shadow.    #\n#                                                 #\n# Shadow utilities will display a warning if they #\n# still appear.                                   #\n#                                                 #\n###################################################\n\n# CLOSE_SESSIONS\n# LOGIN_STRING\n# NO_PASSWORD_CONSOLE\n# QMAIL_DIR',
     'etc_lsb_release': 'DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE=22.04\nDISTRIB_CODENAME=jammy\nDISTRIB_DESCRIPTION="Ubuntu 22.04.5 LTS"',
     'etc_os_release': 'PRETTY_NAME="Ubuntu 22.04.5 LTS"\nNAME="Ubuntu"\nVERSION_ID="22.04"\nVERSION="22.04.5 LTS (Jammy Jellyfish)"\nVERSION_CODENAME=jammy\nID=ubuntu\nID_LIKE=debian\nHOME_URL="https://www.ubuntu.com/"\nSUPPORT_URL="https://help.ubuntu.com/"\nBUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"\nPRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"\nUBUNTU_CODENAME=jammy',
-    'etc_passwd': 'root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nsync:x:4:65534:sync:/bin:/bin/sync\ngames:x:5:60:games:/usr/games:/usr/sbin/nologin\nman:x:6:12:man:/var/cache/man:/usr/sbin/nologin\nlp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\nmail:x:8:8:mail:/var/mail:/usr/sbin/nologin\nnews:x:9:9:news:/var/spool/news:/usr/sbin/nologin\nuucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin\nproxy:x:13:13:proxy:/bin:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nbackup:x:34:34:backup:/var/backups:/usr/sbin/nologin\nlist:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\nirc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin\ngnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin\nsystemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\nsystemd-timesync:x:103:106:systemd Time Synchronization,,,:/run/systemd:/usr/sbin/nologin\nsyslog:x:104:111::/home/syslog:/usr/sbin/nologin\n_apt:x:105:65534::/nonexistent:/usr/sbin/nologin\nuuidd:x:106:112::/run/uuidd:/usr/sbin/nologin\ntcpdump:x:107:113::/nonexistent:/usr/sbin/nologin\nlandscape:x:108:115::/var/lib/landscape:/usr/sbin/nologin\nubuntu:x:1000:1000:,,,:/home/ubuntu:/bin/bash',
+    'etc_passwd': 'root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nsync:x:4:65534:sync:/bin:/bin/sync\ngames:x:5:60:games:/usr/games:/usr/sbin/nologin\nman:x:6:12:man:/var/cache/man:/usr/sbin/nologin\nlp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\nmail:x:8:8:mail:/var/mail:/usr/sbin/nologin\nnews:x:9:9:news:/var/spool/news:/usr/sbin/nologin\nuucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin\nproxy:x:13:13:proxy:/bin:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nbackup:x:34:34:backup:/var/backups:/usr/sbin/nologin\nlist:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\nirc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin\ngnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin\nsystemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\nsystemd-timesync:x:103:106:systemd Time Synchronization,,,:/run/systemd:/usr/sbin/nologin\nsyslog:x:104:111::/home/syslog:/usr/sbin/nologin\n_apt:x:105:65534::/nonexistent:/usr/sbin/nologin\nuuidd:x:106:112::/run/uuidd:/usr/sbin/nologin\ntcpdump:x:107:113::/nonexistent:/usr/sbin/nologin\nlandscape:x:108:115::/var/lib/landscape:/usr/sbin/nologin\n_chrony:x:109:118:Chrony daemon,,,:/var/lib/chrony:/usr/sbin/nologin\nubuntu:x:1000:1000:,,,:/home/ubuntu:/bin/bash',
     'etc_resolv_conf': """# This is /run/systemd/resolve/stub-resolv.conf managed by man:systemd-resolved(8).
 # Do not edit.
 #
@@ -516,10 +518,10 @@ export _='/usr/bin/env'""",
     'finger': 'Login     Name       Tty      Idle  Login Time   Office     Office Phone\nubuntu              *pts/1       3  Feb 25 16:39',
     'finger_root': 'Login: root           \t\t\tName: root\nDirectory: /root                    \tShell: /bin/bash\nLast login Wed Feb 25 16:38 (EET) on pts/1\nNo mail.\nNo Plan.',
     'getenforce': 'getenforce: command not found',
-    'getent_group': 'root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nadm:x:4:syslog,ubuntu\ntty:x:5:\ndisk:x:6:\nlp:x:7:\nmail:x:8:\nnews:x:9:\nuucp:x:10:\nman:x:12:\nproxy:x:13:\nkmem:x:15:\ndialout:x:20:ubuntu\nfax:x:21:\nvoice:x:22:\ncdrom:x:24:ubuntu\nfloppy:x:25:ubuntu\ntape:x:26:\nsudo:x:27:ubuntu\naudio:x:29:ubuntu\ndip:x:30:ubuntu\nwww-data:x:33:\nbackup:x:34:\noperator:x:37:\nlist:x:38:\nirc:x:39:\nsrc:x:40:\ngnats:x:41:\nshadow:x:42:\nutmp:x:43:\nvideo:x:44:ubuntu\nsasl:x:45:\nplugdev:x:46:ubuntu\nstaff:x:50:\ngames:x:60:\nusers:x:100:\nnogroup:x:65534:\nsystemd-journal:x:101:\nsystemd-network:x:102:\nsystemd-resolve:x:103:\ncrontab:x:104:\nmessagebus:x:105:\nsystemd-timesync:x:106:\ninput:x:107:\nsgx:x:108:\nkvm:x:109:\nrender:x:110:\nsyslog:x:111:\nuuidd:x:112:\ntcpdump:x:113:\n_ssh:x:114:\nlandscape:x:115:\nadmin:x:116:\nnetdev:x:117:ubuntu\nubuntu:x:1000:',
+    'getent_group': 'root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nadm:x:4:syslog,ubuntu\ntty:x:5:\ndisk:x:6:\nlp:x:7:\nmail:x:8:\nnews:x:9:\nuucp:x:10:\nman:x:12:\nproxy:x:13:\nkmem:x:15:\ndialout:x:20:ubuntu\nfax:x:21:\nvoice:x:22:\ncdrom:x:24:ubuntu\nfloppy:x:25:ubuntu\ntape:x:26:\nsudo:x:27:ubuntu\naudio:x:29:ubuntu\ndip:x:30:ubuntu\nwww-data:x:33:\nbackup:x:34:\noperator:x:37:\nlist:x:38:\nirc:x:39:\nsrc:x:40:\ngnats:x:41:\nshadow:x:42:\nutmp:x:43:\nvideo:x:44:ubuntu\nsasl:x:45:\nplugdev:x:46:ubuntu\nstaff:x:50:\ngames:x:60:\nusers:x:100:\nnogroup:x:65534:\nsystemd-journal:x:101:\nsystemd-network:x:102:\nsystemd-resolve:x:103:\ncrontab:x:104:\nmessagebus:x:105:\nsystemd-timesync:x:106:\ninput:x:107:\nsgx:x:108:\nkvm:x:109:\nrender:x:110:\nsyslog:x:111:\nuuidd:x:112:\ntcpdump:x:113:\n_ssh:x:114:\nlandscape:x:115:\nadmin:x:116:\nnetdev:x:117:ubuntu\n_chrony:x:118:\nubuntu:x:1000:',
     'getent_group_adm': 'adm:x:4:syslog,ubuntu',
     'getent_group_sudo': 'sudo:x:27:ubuntu',
-    'getent_passwd': 'root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nsync:x:4:65534:sync:/bin:/bin/sync\ngames:x:5:60:games:/usr/games:/usr/sbin/nologin\nman:x:6:12:man:/var/cache/man:/usr/sbin/nologin\nlp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\nmail:x:8:8:mail:/var/mail:/usr/sbin/nologin\nnews:x:9:9:news:/var/spool/news:/usr/sbin/nologin\nuucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin\nproxy:x:13:13:proxy:/bin:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nbackup:x:34:34:backup:/var/backups:/usr/sbin/nologin\nlist:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\nirc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin\ngnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin\nsystemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\nsystemd-timesync:x:103:106:systemd Time Synchronization,,,:/run/systemd:/usr/sbin/nologin\nsyslog:x:104:111::/home/syslog:/usr/sbin/nologin\n_apt:x:105:65534::/nonexistent:/usr/sbin/nologin\nuuidd:x:106:112::/run/uuidd:/usr/sbin/nologin\ntcpdump:x:107:113::/nonexistent:/usr/sbin/nologin\nlandscape:x:108:115::/var/lib/landscape:/usr/sbin/nologin\nubuntu:x:1000:1000:,,,:/home/ubuntu:/bin/bash',
+    'getent_passwd': 'root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nsync:x:4:65534:sync:/bin:/bin/sync\ngames:x:5:60:games:/usr/games:/usr/sbin/nologin\nman:x:6:12:man:/var/cache/man:/usr/sbin/nologin\nlp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\nmail:x:8:8:mail:/var/mail:/usr/sbin/nologin\nnews:x:9:9:news:/var/spool/news:/usr/sbin/nologin\nuucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin\nproxy:x:13:13:proxy:/bin:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nbackup:x:34:34:backup:/var/backups:/usr/sbin/nologin\nlist:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\nirc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin\ngnats:x:41:41:Gnats Bug-Reporting System (admin):/var/lib/gnats:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nsystemd-network:x:100:102:systemd Network Management,,,:/run/systemd:/usr/sbin/nologin\nsystemd-resolve:x:101:103:systemd Resolver,,,:/run/systemd:/usr/sbin/nologin\nmessagebus:x:102:105::/nonexistent:/usr/sbin/nologin\nsystemd-timesync:x:103:106:systemd Time Synchronization,,,:/run/systemd:/usr/sbin/nologin\nsyslog:x:104:111::/home/syslog:/usr/sbin/nologin\n_apt:x:105:65534::/nonexistent:/usr/sbin/nologin\nuuidd:x:106:112::/run/uuidd:/usr/sbin/nologin\ntcpdump:x:107:113::/nonexistent:/usr/sbin/nologin\nlandscape:x:108:115::/var/lib/landscape:/usr/sbin/nologin\n_chrony:x:109:118:Chrony daemon,,,:/var/lib/chrony:/usr/sbin/nologin\nubuntu:x:1000:1000:,,,:/home/ubuntu:/bin/bash',
     'getent_passwd_root': 'root:x:0:0:root:/root:/bin/bash',
     'getent_passwd_ubuntu': 'ubuntu:x:1000:1000:,,,:/home/ubuntu:/bin/bash',
     'groups': 'ubuntu adm dialout cdrom floppy sudo audio dip video plugdev netdev',
@@ -1078,6 +1080,7 @@ power management:"""
 )
 
 # FIX 2: /proc/meminfo — hardcode for ~1.9GB (matches free -h / free -m / free)
+PERSONA_DATA["proc_swaps"] = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority"  # no swap
 PERSONA_DATA["proc_meminfo"] = (
     """MemTotal:        1956368 kB
 MemFree:          914024 kB
@@ -1543,7 +1546,8 @@ def _fmt_ps_aux(username):
         f"root          11  0.0  0.0      0     0 ?        I    {boot_str}   0:15 [rcu_sched]\n"
         f"root         102  0.0  0.1  28104  5292 ?        Ss   {boot_str}   0:02 /lib/systemd/systemd-journald\n"
         f"root         131  0.0  0.1  25072  5936 ?        Ss   {boot_str}   0:01 /lib/systemd/systemd-udevd\n"
-        f"systemd+     234  0.0  0.1  90168  6076 ?        Ssl  {boot_str}   0:04 /lib/systemd/systemd-timesyncd\n"
+        f"_chrony      234  0.0  0.1  18892  3488 ?        S    {boot_str}   0:01 /usr/sbin/chronyd -F 1\n"
+        f"_chrony      235  0.0  0.0  10560   444 ?        S    {boot_str}   0:00 /usr/sbin/chronyd -F 1\n"  # [verify] VSZ/RSS
         f"root         376  0.0  0.1  15420  7236 ?        Ss   {boot_str}   0:00 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\n"
         f"root         382  0.0  0.0   6816  3020 ?        Ss   {boot_str}   0:01 /usr/sbin/cron -f -P\n"
         f"syslog       384  0.0  0.3 222400  5868 ?        Ssl  {boot_str}   0:03 /usr/sbin/rsyslogd -n -iNONE\n"
@@ -1570,7 +1574,8 @@ def _fmt_ps_ef(username):
         f"root          11       2  0 {boot_str} ?        00:00:15 [rcu_sched]\n"
         f"root         102       1  0 {boot_str} ?        00:00:02 /lib/systemd/systemd-journald\n"
         f"root         131       1  0 {boot_str} ?        00:00:01 /lib/systemd/systemd-udevd\n"
-        f"systemd+     234       1  0 {boot_str} ?        00:00:04 /lib/systemd/systemd-timesyncd\n"
+        f"_chrony      234       1  0 {boot_str} ?        00:00:01 /usr/sbin/chronyd -F 1\n"
+        f"_chrony      235     234  0 {boot_str} ?        00:00:00 /usr/sbin/chronyd -F 1\n"
         f"root         376       1  0 {boot_str} ?        00:00:00 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\n"
         f"root         382       1  0 {boot_str} ?        00:00:01 /usr/sbin/cron -f -P\n"
         f"syslog       384       1  0 {boot_str} ?        00:00:03 /usr/sbin/rsyslogd -n -iNONE\n"
@@ -1605,7 +1610,8 @@ def _fmt_ps_forest(username):
         f"root           1  0.0  0.3 167308 11584 ?        Ss   {boot_str}   0:08 /sbin/init\n"
         f"root         102  0.0  0.1  28104  5292 ?        Ss   {boot_str}   0:02  \\_ /lib/systemd/systemd-journald\n"
         f"root         131  0.0  0.1  25072  5936 ?        Ss   {boot_str}   0:01  \\_ /lib/systemd/systemd-udevd\n"
-        f"systemd+     234  0.0  0.1  90168  6076 ?        Ssl  {boot_str}   0:04  \\_ /lib/systemd/systemd-timesyncd\n"
+        f"_chrony      234  0.0  0.1  18892  3488 ?        S    {boot_str}   0:01  \\_ /usr/sbin/chronyd -F 1\n"
+        f"_chrony      235  0.0  0.0  10560   444 ?        S    {boot_str}   0:00  |   \\_ /usr/sbin/chronyd -F 1\n"
         f"root         376  0.0  0.1  15420  7236 ?        Ss   {boot_str}   0:00  \\_ sshd: /usr/sbin/sshd -D [listener]\n"
         f"root         501  0.0  0.2  16796  9460 ?        Ss   {login_str}   0:00  |   \\_ sshd: {username} [priv]\n"
         f"{username:<8s}     538  0.0  0.1  17048  6384 ?        S    {login_str}   0:00  |       \\_ sshd: {username}@pts/0\n"
@@ -1622,12 +1628,12 @@ def _fmt_pstree():
     """Simplified pstree output."""
     return (
         "systemd-+-agetty\n"
+        "        |-chronyd---chronyd\n"
         "        |-cron\n"
         "        |-rsyslogd---3*[{rsyslogd}]\n"
         "        |-sshd---sshd---sshd---bash---pstree\n"
         "        |-systemd-journal\n"
         "        |-systemd-resolve\n"
-        "        |-systemd-timesyn\n"
         "        `-systemd-udevd"
     )
 
@@ -1642,7 +1648,8 @@ _PROCS = [
     (11, "root", "rcu_sched", "[rcu_sched]"),
     (102, "root", "systemd-journal", "/lib/systemd/systemd-journald"),
     (131, "root", "systemd-udevd", "/lib/systemd/systemd-udevd"),
-    (234, "systemd-timesync", "systemd-timesyn", "/lib/systemd/systemd-timesyncd"),
+    (234, "_chrony", "chronyd", "/usr/sbin/chronyd -F 1"),
+    (235, "_chrony", "chronyd", "/usr/sbin/chronyd -F 1"),
     (376, "root", "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"),
     (382, "root", "cron", "/usr/sbin/cron -f -P"),
     (384, "syslog", "rsyslogd", "/usr/sbin/rsyslogd -n -iNONE"),
@@ -2282,7 +2289,8 @@ _SS_USAGE_TAIL = "Usage: ss [ OPTIONS ]\n       ss [ OPTIONS ] [ FILTER ]\n   -h
 # One socket table, consistent with ps (PIDs) and the persona's network.
 # The persona user owns none of these processes except the session's sshd
 # (538), so -p shows other owners as "-" / nothing, as for a real non-root user.
-_SOCK_INODES = {"dns_tcp": 17245, "dns_udp": 17244, "ssh4": 18210, "ssh6": 18221, "session": 7297}
+_SOCK_INODES = {"dns_tcp": 17245, "dns_udp": 17244, "ssh4": 18210, "ssh6": 18221, "session": 7297,
+                "chrony4": 16954, "chrony6": 16955}
 
 
 def _sockets(client_ip: str, client_port: int, username: str) -> list:
@@ -2303,6 +2311,13 @@ def _sockets(client_ip: str, client_port: int, username: str) -> list:
         {"proto": "udp", "fam": 4, "local": ("127.0.0.53", "53"), "peer": ("0.0.0.0", "*"),
          "state": "", "sendq": 0, "pid": 401, "prog": "systemd-resolve", "owner": "systemd-resolve",
          "uid": 101, "fd": 13, "inode": _SOCK_INODES["dns_udp"], "dev": "lo"},
+        # chronyd's command port, loopback only (the capture shows 127.0.0.1:323)
+        {"proto": "udp", "fam": 4, "local": ("127.0.0.1", "323"), "peer": ("0.0.0.0", "*"),
+         "state": "", "sendq": 0, "pid": 234, "prog": "chronyd", "owner": "_chrony",
+         "uid": 109, "fd": 5, "inode": _SOCK_INODES["chrony4"]},
+        {"proto": "udp6", "fam": 6, "local": ("::1", "323"), "peer": ("::", "*"),
+         "state": "", "sendq": 0, "pid": 234, "prog": "chronyd", "owner": "_chrony",
+         "uid": 109, "fd": 6, "inode": _SOCK_INODES["chrony6"]},
     ]
 
 
@@ -2577,6 +2592,7 @@ def _fmt_uptime_since_short():
 def _fmt_service_status_all():
     """service --status-all."""
     return (
+        " [ + ]  chrony\n"
         " [ + ]  cron\n"
         " [ - ]  dbus\n"
         " [ - ]  keyboard-setup.sh\n"
@@ -2648,9 +2664,10 @@ _UNITS = {
                               "/lib/systemd/system/systemd-udevd.service", "static", 131,
                               "systemd-udevd", "/lib/systemd/systemd-udevd", 1, "3.9M", "612ms",
                               "man:systemd-udevd.service(8)"),
-    "systemd-timesyncd.service": ("Network Time Synchronization", "/lib/systemd/system/systemd-timesyncd.service",
-                                  "enabled", 234, "systemd-timesyn", "/lib/systemd/systemd-timesyncd",
-                                  2, "1.4M", "97ms", "man:systemd-timesyncd.service(8)"),
+    "chrony.service": ("chrony, an NTP client/server", "/lib/systemd/system/chrony.service",
+                       "enabled", 234, "chronyd", "/usr/sbin/chronyd -F 1",
+                       2, "1.7M", "121ms", "man:chronyd(8) man:chronyc(1) man:chrony.conf(5)"),
+    # [verify] memory/CPU not captured; chronyd replaces timesyncd (Malak, 2026-11-11)
     "systemd-resolved.service": ("Network Name Resolution", "/lib/systemd/system/systemd-resolved.service",
                                  "enabled", 401, "systemd-resolve", "/lib/systemd/systemd-resolved",
                                  1, "4.6M", "211ms", "man:systemd-resolved.service(8)"),
@@ -2821,6 +2838,8 @@ def _fmt_systemctl_generic(argv: list) -> str | None:
             "Authentication is required to reload the systemd state.",
             "Failed to reload daemon: Access denied",
         )
+    if verb == "list-timers":
+        return system_tools.list_timers()
     if verb in _SYSTEMCTL_UNMODELLED:
         return None
     return f"Unknown command verb {verb}."  # [real]
@@ -2958,7 +2977,7 @@ def _fmt_journalctl_list_boots():
     now_eet = datetime.now(_TZ_EET)
     boot_str = boot_eet.strftime("%a %Y-%m-%d %H:%M:%S %Z")
     now_str = now_eet.strftime("%a %Y-%m-%d %H:%M:%S %Z")
-    boot_id = format(abs(hash(FAKE_BOOT_TIME.isoformat())) % (2**128), '032x')
+    boot_id = persona_boot_id()
     return f" 0 {boot_id} {boot_str}--{now_str}"
 
 
@@ -3027,6 +3046,20 @@ STATIC_RESPONSES = {
     "which ncat": "/usr/bin/ncat",
     "which netcat": "/usr/bin/nc.openbsd",
 }
+
+_IMDS_401 = (
+    '<?xml version="1.0" encoding="iso-8859-1"?>\n'
+    '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"\n'
+    '\t"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">\n'
+    '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">\n'
+    ' <head>\n'
+    '  <title>401 - Unauthorized</title>\n'
+    ' </head>\n'
+    ' <body>\n'
+    '  <h1>401 - Unauthorized</h1>\n'
+    ' </body>\n'
+    '</html>'
+)  # [verify] IMDS 401 body
 
 _IMDS_RESPONSES = {
     "/latest/api/token":                              "AQAAAXNlY3JldFRva2VuRmFrZUV4YW1wbGUx",
@@ -3257,8 +3290,19 @@ def _get_dynamic_response(cmdline, username, client_ip, vfs, client_port=0):
     if "169.254.169.254" in stripped:
         if "curl -X PUT" in stripped and "169.254.169.254/latest/api/token" in stripped:
             return _IMDS_RESPONSES.get("/latest/api/token", "")
-        # Real AWS with IMDSv2 enforced returns HTTP 401 (empty body) for GETs without a token.
+        # IMDSv2 required (Malak, 2026-11-11): a GET without a token gets HTTP 401.
+        # curl prints the body unless -f/--fail is given.  [verify] body text
         if "X-aws-ec2-metadata-token" not in stripped:
+            _toks = stripped.split()
+            _fail = any(t == "--fail" or (t.startswith("-") and not t.startswith("--") and "f" in t[1:])
+                        for t in _toks[1:] if t.startswith("-"))
+            if _toks and _toks[0] == "curl" and _fail:
+                _silent_err = any(t.startswith("-") and not t.startswith("--") and "s" in t and "S" not in t
+                                  for t in _toks[1:])
+                vfs.last_status, vfs._status_set = 22, True
+                return "" if _silent_err else "curl: (22) The requested URL returned error: 401"
+            if _toks and _toks[0] == "curl":
+                return _IMDS_401
             return ""
         _imds_idx = stripped.find("169.254.169.254") + len("169.254.169.254")
         _path_end = len(stripped)
@@ -3520,6 +3564,7 @@ COMMAND_MAP = {
     "cat /proc/version": "proc_version",
     "cat /proc/1/cgroup": "proc_1_cgroup",
     "cat /proc/self/cgroup": "proc_self_cgroup",
+    "cat /proc/swaps": "proc_swaps",
     "cat /etc/hostname": "etc_hostname",
     "cat /etc/hosts": "etc_hosts",
     "cat /etc/passwd": "etc_passwd",
@@ -3709,6 +3754,7 @@ autofs4                57344  2""",
     "cat /proc/meminfo": "proc_meminfo",
     "cat /proc/net/route": "proc_net_route",
     "cat /proc/self/cgroup": "proc_self_cgroup",
+    "cat /proc/swaps": "proc_swaps",
     "cat /etc/login.defs": "etc_login_defs",
     "dmidecode": """# dmidecode 3.3
 Getting SMBIOS data from sysfs.
@@ -3971,6 +4017,7 @@ def _build_known_deterministic() -> frozenset:
     return frozenset(bases)
 
 _KNOWN_DETERMINISTIC = _build_known_deterministic()
+# (the Batch C/D tools join _FALLBACK_BINARIES below)
 
 # Binaries that do NOT exist on this persona (a stock Ubuntu 22.04 EC2 image).
 # Always answered with "command not found", whatever the arguments.
@@ -4027,6 +4074,14 @@ _FALLBACK_BINARIES = frozenset({
     "shutdown",
     # User/session inspection
     "users",
+})
+
+# Batch C/D handlers return None for forms they do not model (ldd on an unknown
+# program, update-alternatives --display, diff -r, ...): those reach the fallback.
+_FALLBACK_BINARIES = _FALLBACK_BINARIES | frozenset({
+    "ldd", "update-alternatives", "systemd-analyze", "resolvectl", "systemd-resolve",
+    "cloud-init", "mpstat", "getconf", "locale", "hexdump", "hd", "diff", "b2sum",
+    "vmstat", "fuser", "renice", "lsof",
 })
 
 
@@ -4801,6 +4856,25 @@ def _compound_env(username, client_ip, client_port, vfs) -> "compound.Env":
                         lambda p: sys_tools.exists(ctx, p), write_file, run_piped, expand_string)
 
 
+def sudo_non_interactive(cmdline: str) -> bool:
+    """`sudo -n ...` / `sudo --non-interactive ...`: sudo's own options before the command."""
+    try:
+        words = shlex.split(cmdline)[1:]
+    except ValueError:
+        words = cmdline.split()[1:]
+    for w in words:
+        if not w.startswith("-") or w == "--":
+            return False
+        if w == "--non-interactive" or (not w.startswith("--") and "n" in w[1:]):
+            return True
+    return False
+
+
+def persona_boot_id() -> str:
+    """One boot ID for journalctl and hostnamectl (32 hex digits, fixed per boot)."""
+    return hashlib.md5(("boot " + FAKE_BOOT_TIME.isoformat()).encode()).hexdigest()
+
+
 def _guess_status(cmdline: str, response: str) -> int:
     """Exit status for handlers that do not report one (best effort)."""
     base = extract_base_cmd(cmdline)
@@ -5309,6 +5383,9 @@ def _run_single(cmdline: str, username: str, client_ip: str, client_port: int, *
     # ===== Privilege Escalation Interception =====
     # sudo <anything> (except sudo -l, sudo -V, sudo --version which are in COMMAND_MAP)
     if cmd == "sudo" and cmdline.strip() not in COMMAND_MAP:
+        if sudo_non_interactive(cmdline):
+            vfs.last_status, vfs._status_set = 1, True
+            return "sudo: a password is required"   # [real] sudo 1.9.9 with -n
         resp = (
             f"[sudo] password for {username}: \n"
             "Sorry, try again.\n"

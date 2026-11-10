@@ -108,7 +108,7 @@ class TextFilters(Base):
                          "awk: cmd. line:1: '{print}'\nawk: cmd. line:1: ^ invalid char ''' in expression")  # [real]
 
     def test_pipeline_filters(self):
-        self.assertEqual(self.run_cmd("cut -d: -f1 /etc/passwd | sort | head -2"), "_apt\nbackup")
+        self.assertEqual(self.run_cmd("cut -d: -f1 /etc/passwd | sort | head -2"), "_apt\n_chrony")  # chronyd (2026-11-11)
         self.assertEqual(self.run_cmd("echo hello | tr a-z A-Z"), "HELLO")
         self.assertEqual(self.run_cmd("echo aGk= | base64 -d"), "hi")
 

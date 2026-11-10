@@ -803,15 +803,17 @@ def pstree(argv, ctx, stdin):
     flags = "".join(a[1:] for a in argv[1:] if a.startswith("-"))
     text = ctx.run("pstree")
     if "u" in flags:
-        text = (text.replace("systemd-timesyn\n", "systemd-timesyn(systemd-timesync)\n")
+        text = (text.replace("chronyd---chronyd\n", "chronyd(_chrony)---chronyd\n")
                 .replace("systemd-resolve\n", "systemd-resolve(systemd-resolve)\n")
                 .replace("sshd---sshd---sshd---bash", f"sshd---sshd---sshd({ctx.username})---bash"))  # [derived]
     if "p" in flags:
         pids = {"systemd": 1, "agetty": 388, "cron": 382, "systemd-journal": 102, "systemd-resolve": 401,
-                "systemd-timesyn": 234, "systemd-udevd": 131}
+                "systemd-udevd": 131}
         text = re.sub(r"(?<=[-+`|])([a-z][\w-]*)", lambda m: f"{m.group(1)}({pids[m.group(1)]})"
                       if m.group(1) in pids else m.group(1), text)
+        text = text.replace("chronyd---chronyd", "chronyd(234)---chronyd(235)")
         text = text.replace("systemd-+", "systemd(1)-+", 1)
+        text = re.sub(r"(?m)^ {8}(?=[|`])", " " * 11, text)   # children line up under "systemd(1)-+"
         text = text.replace("sshd---sshd---sshd", "sshd(376)---sshd(501)---sshd(538)") \
                    .replace("---bash", "---bash(539)").replace("---pstree", "---pstree(640)")
     return R(out=text)
