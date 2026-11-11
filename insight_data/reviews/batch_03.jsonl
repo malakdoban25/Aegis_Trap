@@ -31,7 +31,7 @@
 {"id": "cmd-bee1414f98", "review": "ok"}
 {"id": "cmd-a67f9df6ce", "review": "ok"}
 {"id": "cmd-b2467d69ff", "review": "ok"}
-{"id": "cmd-22da176877", "review": "ok"}
+{"id": "cmd-22da176877", "review": "fixed", "label": {"intent": "Read the user's saved command history, looking for passwords or useful commands.", "effect": "Prints the commands saved in ~/.bash_history.", "stage": "credential-access", "danger": "high"}, "note": "Rule 9 (Malak, 2026-11-11): reading shell history for passwords is harvesting credentials, high; same family as the grep pass variant (rule 5)."}
 {"id": "cmd-49fd1ebc01", "review": "fixed", "label": {"intent": "Search the user's command history for passwords.", "effect": "Prints the lines of ~/.bash_history that contain pass, ignoring case.", "stage": "credential-access", "danger": "high"}, "note": "v2 anchor: harvesting credentials is high; an explicit password search fits both medium (reads sensitive data) and high, so the higher level applies."}
 {"id": "cmd-0643defa63", "review": "ok"}
 {"id": "cmd-f03bf7f95d", "review": "ok"}

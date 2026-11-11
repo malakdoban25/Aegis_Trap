@@ -56,6 +56,11 @@ Labeling rules (they repeat or refine the analyzer text; follow both):
 6. Invalid flags or typos: intent = what the user tried; effect = the error or usage message; stage = the tactic of what was tried (for example discovery), or none for a plain typo.
 7. Do not ask me questions. If unsure, pick the most likely purpose and the higher danger.
 8. Consistency checks (from the review of batches 01-02): stage none always goes with danger low, and a change to system or network state (for example ARP entries, routes, /etc/hosts) is never none; such configuration changes are at least high. Danger follows the data: encoding or reformatting a file (base64, base32, rev, xxd) has the same danger as reading it (/etc/passwd stays low, /etc/shadow or a private key stays high). If your intent says the goal is to gain more privileges, the stage is privilege-escalation.
+9. Consistency checks (from the review of batches 03-07):
+   - If your intent names a security goal (checking that a tool exists, learning the CPU architecture), the stage is not none.
+   - Sending a request to see how another host reacts (unusual HTTP methods, forged headers, asking which methods are allowed) is probing: at least medium.
+   - Reading or searching for passwords, keys or tokens (shell history, grep for pass) is harvesting credentials: high. Deleting keys or other data that is not a log or a configuration file is destroying data: critical; deleting a crontab or other configuration is high.
+   - Describe how Ubuntu 22.04's own packages behave. When you are not sure of the exact output, describe only what you are sure of.
 
 Input format: I send "Batch NN" followed by JSON lines, one per command: {"id": "...", "command": "..."}.
 
