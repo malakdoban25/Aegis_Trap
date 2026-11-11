@@ -24,13 +24,38 @@ class PromptFile(unittest.TestCase):
         self.assertIn(insight_schema.SYSTEM_PROMPT, self.text)
         self.assertIn(f"`SYSTEM_PROMPT` v{insight_schema.PROMPT_VERSION}", self.text)
 
-    def test_examples_pass_the_schema(self):
-        outs = [ln for ln in self.text.splitlines() if ln.startswith('{"id":"ex-') and '"intent"' in ln]
-        self.assertEqual(len(outs), 8)
-        for ln in outs:
-            obj = json.loads(ln)
-            obj.pop("id")
-            self.assertIsNotNone(insight_schema.validate(obj), ln)
+    # stage/danger of every worked example, checked by hand against SYSTEM_PROMPT v2
+    # and the tie-break rules (CLAUDE.md); a change here is a labeling-policy change.
+    EXPECTED = {
+        "ex-1": ("discovery", "low"), "ex-2": ("credential-access", "high"),
+        "ex-3": ("stealth", "medium"), "ex-4": ("stealth", "high"),
+        "ex-5": ("defense-impairment", "critical"), "ex-6": ("execution", "critical"),
+        "ex-7": ("persistence", "critical"), "ex-8": ("none", "low"),
+        "ex-9": ("exfiltration", "high"), "ex-10": ("command-and-control", "critical"),
+        "ex-11": ("lateral-movement", "high"), "ex-12": ("discovery", "medium"),
+        "ex-13": ("privilege-escalation", "low"), "ex-14": ("impact", "critical"),
+        "ex-15": ("impact", "medium"), "ex-16": ("defense-impairment", "critical"),
+        "ex-17": ("none", "low"),
+    }
+
+    def test_examples_pass_the_schema_and_policy(self):
+        lines = [ln for ln in self.text.splitlines() if ln.startswith('{"id":"ex-')]
+        inputs = [json.loads(ln) for ln in lines if '"command"' in ln]
+        outputs = [json.loads(ln) for ln in lines if '"intent"' in ln]
+        self.assertEqual([i["id"] for i in inputs], [o["id"] for o in outputs])
+        self.assertEqual(lines, [ln for pair in zip(
+            [ln for ln in lines if '"command"' in ln], [ln for ln in lines if '"intent"' in ln]) for ln in pair])
+        self.assertEqual([o["id"] for o in outputs], list(self.EXPECTED))
+        for obj in outputs:
+            cid = obj.pop("id")
+            label = insight_schema.validate(obj)
+            self.assertIsNotNone(label, cid)
+            self.assertEqual((label["stage"], label["danger"]), self.EXPECTED[cid], cid)
+            for text in (label["intent"], label["effect"]):   # rule 4: no IPs/URLs in the sentences
+                self.assertNotRegex(text, r"\d+\.\d+\.\d+\.\d+|://|\.example", cid)
+        for i in inputs:   # documentation addresses only (RFC 5737, .example)
+            for ip in __import__("re").findall(r"\b\d+\.\d+\.\d+\.\d+", i["command"]):
+                self.assertRegex(ip, r"^(192\.0\.2|198\.51\.100|203\.0\.113)\.", i["id"])
 
 
 CMDS = [{"id": f"cmd-{i}", "command": f"c{i}", "family": "b" if i % 2 else "a"} for i in range(5)]

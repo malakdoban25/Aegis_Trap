@@ -139,7 +139,8 @@ class SchemaTests(unittest.TestCase):
 class SystemPromptTests(unittest.TestCase):
     # The prompt is in every training row: an edit after labeling silently
     # invalidates the dataset. Change the hash only together with PROMPT_VERSION.
-    FROZEN = {1: "3535a92a0bdc836f9da56ea0c39c0a45afa29c9fbc1fea10aa027497d9ea7af3"}
+    FROZEN = {1: "3535a92a0bdc836f9da56ea0c39c0a45afa29c9fbc1fea10aa027497d9ea7af3",
+              2: "1ad8ebfd1b3436d0f23d81ebd6ebcee00512bf8ce614908586413eac6d453d3a"}  # Malak, 2026-11-11
 
     def test_frozen(self):
         import hashlib
