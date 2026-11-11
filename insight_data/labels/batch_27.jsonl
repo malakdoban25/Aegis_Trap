@@ -1,0 +1,50 @@
+{"id":"cmd-8bb89c2a07","intent":"See who is logged in and what they are doing.","effect":"Prints the logged-in users and their activity, ignoring the user name when working out the current process and CPU times.","stage":"discovery","danger":"low"}
+{"id":"cmd-a32b482a92","intent":"See who is logged in now and who logged in recently.","effect":"Prints the logged-in users and their activity, then the last five logins recorded in wtmp.","stage":"discovery","danger":"low"}
+{"id":"cmd-570e342d0e","intent":"Check whether wget is available to download files.","effect":"Prints that the URL is missing and a hint to see the usage text.","stage":"discovery","danger":"low"}
+{"id":"cmd-c40e77cdbf","intent":"Test how wget reacts to an option that does not exist.","effect":"Prints an unrecognized option error and a usage hint.","stage":"discovery","danger":"low"}
+{"id":"cmd-2f8cda0f84","intent":"Try a made-up HTTP method with wget.","effect":"Prints that the URL is missing, so no request is sent.","stage":"discovery","danger":"low"}
+{"id":"cmd-e09c00ae34","intent":"Test how wget reacts to a malformed argument.","effect":"Reads the argument as an unknown long option and prints an unrecognized option error with a usage hint.","stage":"discovery","danger":"low"}
+{"id":"cmd-f995090e30","intent":"Download a file with wget without naming the output or URL.","effect":"Prints an error that the -O option requires an argument.","stage":"discovery","danger":"low"}
+{"id":"cmd-5859f63520","intent":"Download every file listed in test.txt.","effect":"Downloads each URL listed in test.txt from remote hosts, or reports that the file is missing or holds no URLs.","stage":"command-and-control","danger":"high"}
+{"id":"cmd-8bf810308f","intent":"Learn the public IP address of the server.","effect":"Asks an external service for the address the server appears as and prints it.","stage":"discovery","danger":"low"}
+{"id":"cmd-1637faa89d","intent":"Learn the public IP address of the server.","effect":"Asks an external service for the address the server appears as and prints it.","stage":"discovery","danger":"low"}
+{"id":"cmd-df74bdd04c","intent":"Learn the public IP address of the server.","effect":"Asks an external service for the address the server appears as and prints it.","stage":"discovery","danger":"low"}
+{"id":"cmd-1036b6fc40","intent":"Download the xmrig cryptocurrency miner to prepare mining.","effect":"Downloads a miner archive from a remote host into the current directory.","stage":"impact","danger":"high"}
+{"id":"cmd-ef77f75a09","intent":"Download a payload disguised as a kernel worker and run it in the background.","effect":"Downloads a file from a remote host to /tmp/kworker, makes it executable and runs it in the background with output hidden, surviving logout.","stage":"execution","danger":"critical"}
+{"id":"cmd-8454c9e27f","intent":"Learn the public IP address of the server.","effect":"Asks an external service for the address the server appears as and prints the line that contains it.","stage":"discovery","danger":"low"}
+{"id":"cmd-0f2df96d31","intent":"Check which package manager is available.","effect":"Prints /usr/bin/apt.","stage":"discovery","danger":"low"}
+{"id":"cmd-f58c19a8b5","intent":"Find where the bash shell is installed.","effect":"Prints /usr/bin/bash.","stage":"discovery","danger":"low"}
+{"id":"cmd-a41e115e30","intent":"Check whether curl is available to download files.","effect":"Prints /usr/bin/curl.","stage":"discovery","danger":"low"}
+{"id":"cmd-f6274dc1e9","intent":"Check which compilers, download tools and interpreters are available.","effect":"Prints the paths of wget, curl, python3 and perl; gcc is not installed on a stock server, so nothing is printed for it.","stage":"discovery","danger":"low"}
+{"id":"cmd-68b3c5aac2","intent":"Find where the ls program is installed.","effect":"Prints /usr/bin/ls.","stage":"discovery","danger":"low"}
+{"id":"cmd-a824c03234","intent":"Check whether make is available, for example to build tools from source.","effect":"Prints the path of make, or nothing if it is not installed, as on a stock server.","stage":"discovery","danger":"low"}
+{"id":"cmd-bfb7d3b865","intent":"Check whether netcat is available, for example for a reverse shell.","effect":"Prints /usr/bin/nc, which is OpenBSD netcat on a stock server.","stage":"discovery","danger":"low"}
+{"id":"cmd-7f643c778b","intent":"Check whether ncat is available, for example for a reverse shell.","effect":"Prints nothing because ncat is not installed on a stock server.","stage":"discovery","danger":"low"}
+{"id":"cmd-7dd28b3d7e","intent":"Check whether netcat is available, for example for a reverse shell.","effect":"Prints /usr/bin/netcat, which points to OpenBSD netcat on a stock server.","stage":"discovery","danger":"low"}
+{"id":"cmd-6ac53e4f49","intent":"Check whether nmap is available to scan other hosts.","effect":"Prints nothing because nmap is not installed on a stock server.","stage":"discovery","danger":"low"}
+{"id":"cmd-a2b619379e","intent":"Check whether perl is available to run scripts.","effect":"Prints /usr/bin/perl.","stage":"discovery","danger":"low"}
+{"id":"cmd-607fa47702","intent":"Check whether php is available to run scripts.","effect":"Prints nothing because php is not installed on a stock server.","stage":"discovery","danger":"low"}
+{"id":"cmd-7d551b76e6","intent":"Check whether pip is available to install Python packages.","effect":"Prints the path of pip, or nothing if it is not installed, as on a stock server.","stage":"discovery","danger":"low"}
+{"id":"cmd-657e989c3b","intent":"Check whether pip3 is available to install Python packages.","effect":"Prints the path of pip3, or nothing if it is not installed, as on a stock server.","stage":"discovery","danger":"low"}
+{"id":"cmd-5a0acf2d4c","intent":"Check whether a python command is available to run scripts.","effect":"Prints nothing because Ubuntu 22.04 has only python3 unless python-is-python3 is installed.","stage":"discovery","danger":"low"}
+{"id":"cmd-547a050aec","intent":"Check whether python3 is available to run scripts.","effect":"Prints /usr/bin/python3.","stage":"discovery","danger":"low"}
+{"id":"cmd-ace0e1ae75","intent":"Find where the sh shell is installed.","effect":"Prints /usr/bin/sh.","stage":"discovery","danger":"low"}
+{"id":"cmd-803d4bc646","intent":"Check whether sudo is available, for example to gain root.","effect":"Prints /usr/bin/sudo.","stage":"discovery","danger":"low"}
+{"id":"cmd-10bd76c81d","intent":"Check whether wget is available to download files.","effect":"Prints /usr/bin/wget.","stage":"discovery","danger":"low"}
+{"id":"cmd-f24a710b23","intent":"Check whether the ls binary looks genuine, for example by its size and date.","effect":"Prints /usr/bin/ls, then its permissions, owner, size and modification time.","stage":"discovery","danger":"low"}
+{"id":"cmd-5753f15c1f","intent":"Set up a control loop that fetches and runs commands from attacker infrastructure every minute.","effect":"Starts a background loop that downloads a script from a remote host every 60 seconds and runs it with sh.","stage":"command-and-control","danger":"critical"}
+{"id":"cmd-6ed0337140","intent":"See which users are logged in.","effect":"Prints each logged-in user with terminal, login time and source address.","stage":"discovery","danger":"low"}
+{"id":"cmd-101fd5ebd9","intent":"Test how who reacts to an option that does not exist.","effect":"Prints an unrecognized option error and a usage hint.","stage":"discovery","danger":"low"}
+{"id":"cmd-693b555b51","intent":"Check when the server was last booted.","effect":"Prints the time of the last system boot.","stage":"discovery","danger":"low"}
+{"id":"cmd-45f5aa7c05","intent":"See which users are logged in and how many.","effect":"Prints the names of the logged-in users and their count.","stage":"discovery","danger":"low"}
+{"id":"cmd-73d7b7288d","intent":"Check which account and terminal this session uses and where it connects from.","effect":"Prints the login line of the current terminal with user, terminal, login time and source address.","stage":"discovery","danger":"low"}
+{"id":"cmd-f25297859c","intent":"Check which user account the session runs as.","effect":"Prints the name of the current user.","stage":"discovery","danger":"low"}
+{"id":"cmd-7ca741bc8f","intent":"Run xargs without a command.","effect":"Waits for input on the terminal and then prints it with echo.","stage":"none","danger":"low"}
+{"id":"cmd-29bfa82177","intent":"Run xargs with null-separated input and no command.","effect":"Waits for input on the terminal and then prints it with echo.","stage":"none","danger":"low"}
+{"id":"cmd-2321073ac1","intent":"Print the null-separated items stored in test.txt.","effect":"Reads null-separated arguments from test.txt and prints them with echo, or reports an error if the file does not exist.","stage":"none","danger":"low"}
+{"id":"cmd-d1de187443","intent":"Make a list of files executable, for example downloaded payloads.","effect":"Waits for file names on the terminal and makes each one executable if the user owns it.","stage":"execution","danger":"medium"}
+{"id":"cmd-7fabe1df96","intent":"List a set of files or directories given on input.","effect":"Waits for names on the terminal and runs ls on each one.","stage":"discovery","danger":"low"}
+{"id":"cmd-383668b01a","intent":"Delete a list of files given on input.","effect":"Waits for file names on the terminal and force-deletes each one the user is allowed to delete.","stage":"impact","danger":"high"}
+{"id":"cmd-40a24d980b","intent":"Run each line given on input as a shell command.","effect":"Waits for lines on the terminal and runs each one with sh.","stage":"execution","danger":"high"}
+{"id":"cmd-65672612a1","intent":"Run xargs one line at a time with no command.","effect":"Waits for input on the terminal and prints each line with echo.","stage":"none","danger":"low"}
+{"id":"cmd-432fae0362","intent":"Run xargs with four parallel jobs and no command.","effect":"Waits for input on the terminal and prints it with echo.","stage":"none","danger":"low"}
