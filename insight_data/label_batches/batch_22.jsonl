@@ -1,0 +1,50 @@
+{"id": "cmd-bcbc0f03a0", "command": "ss --no-processes --fake"}
+{"id": "cmd-599f7a6986", "command": "ss -4"}
+{"id": "cmd-e6eab2a16e", "command": "ss -46 state established"}
+{"id": "cmd-4438f84be1", "command": "ss -6"}
+{"id": "cmd-88b01a25ae", "command": "ss -abcxyz"}
+{"id": "cmd-f4e3d8abf9", "command": "ss -an"}
+{"id": "cmd-810928a30c", "command": "ss -antp"}
+{"id": "cmd-aafcd5e493", "command": "ss -i"}
+{"id": "cmd-45f3389c88", "command": "ss -n"}
+{"id": "cmd-2514210148", "command": "ss -o"}
+{"id": "cmd-8f9825567c", "command": "ss -p"}
+{"id": "cmd-2eac60d383", "command": "ss -r"}
+{"id": "cmd-3e5b25fc89", "command": "ss -rn"}
+{"id": "cmd-757d56d696", "command": "ss -s"}
+{"id": "cmd-3ad534ab8e", "command": "ss -t"}
+{"id": "cmd-9a55cce17b", "command": "ss -tlnp"}
+{"id": "cmd-de38689e22", "command": "ss -tuln"}
+{"id": "cmd-3a11fc3a71", "command": "ss -tulnp"}
+{"id": "cmd-dbe9dae3fe", "command": "ss -tulpn"}
+{"id": "cmd-ca1c3a21ba", "command": "ss -u"}
+{"id": "cmd-6688a70169", "command": "ss -w"}
+{"id": "cmd-965e685fbe", "command": "ss -x"}
+{"id": "cmd-8bd0f1f7cd", "command": "ss -an | grep ESTAB"}
+{"id": "cmd-411e362fa2", "command": "ss -an | grep LISTEN"}
+{"id": "cmd-8c0190fdeb", "command": "ss -tuln | grep"}
+{"id": "cmd-7f5a55cf3f", "command": "ssh"}
+{"id": "cmd-7b3beb074d", "command": "ssh -R 9000:localhost:22 tunnel@203.0.113.10"}
+{"id": "cmd-8eac1d7cbb", "command": "ssh -fN -D 1080 user@192.168.1.1"}
+{"id": "cmd-f7ce3daa6f", "command": "ssh -fN -L 8080:localhost:80 user@192.168.1.1"}
+{"id": "cmd-3da2032ca9", "command": "ssh -fN -R 9090:localhost:22 user@185.220.101.47"}
+{"id": "cmd-0f36008b20", "command": "ssh -i ~/.ssh/id_rsa -o StrictHostKeyChecking=no root@10.0.0.2"}
+{"id": "cmd-421c4d3070", "command": "ssh -i ~/.ssh/id_rsa ubuntu@192.0.2.15"}
+{"id": "cmd-1f2aae44f1", "command": "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null user@192.168.1.1"}
+{"id": "cmd-fc61b2cbaa", "command": "ssh -o StrictHostKeyChecking=no root@10.0.0.2 'cat /etc/shadow'"}
+{"id": "cmd-e299c25a63", "command": "ssh -o StrictHostKeyChecking=no root@10.0.0.2 id"}
+{"id": "cmd-953ce5acfe", "command": "ssh fakeuser@localhost"}
+{"id": "cmd-96096cc607", "command": "ssh root@localhost"}
+{"id": "cmd-0f4e007d42", "command": "ssh ubuntu@172.31.37.10"}
+{"id": "cmd-a7bba44b37", "command": "ssh-copy-id ubuntu@192.0.2.15"}
+{"id": "cmd-80b97f0639", "command": "ssh-keygen -t ed25519 -N '' -f /tmp/.k"}
+{"id": "cmd-a9045e7f52", "command": "ssh-keygen -t rsa -b 4096 -N \"\" -f ~/.ssh/id_rsa_backup"}
+{"id": "cmd-3f1c1612a2", "command": "ssh-keygen -l -f ~/.ssh/authorized_keys"}
+{"id": "cmd-7b56b9fb42", "command": "ssh-keyscan 192.0.2.15 >> ~/.ssh/known_hosts"}
+{"id": "cmd-787ab4673b", "command": "stat test.txt"}
+{"id": "cmd-cea2d8efb7", "command": "stat /fakefile"}
+{"id": "cmd-3a82d88f0c", "command": "stat /random/file"}
+{"id": "cmd-338453cd55", "command": "stat ~/.ssh"}
+{"id": "cmd-2de949be70", "command": "stat ~/.ssh/authorized_keys"}
+{"id": "cmd-21cd42af04", "command": "strings -a -n 10 test.txt"}
+{"id": "cmd-15735e6a80", "command": "strings -a -n 5 test.txt"}

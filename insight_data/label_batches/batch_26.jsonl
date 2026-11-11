@@ -1,0 +1,50 @@
+{"id": "cmd-f0ad8148e3", "command": "uname -s"}
+{"id": "cmd-af54680084", "command": "uname -smr"}
+{"id": "cmd-56763719c2", "command": "uname -sr"}
+{"id": "cmd-0dcaefe837", "command": "uname -v"}
+{"id": "cmd-364584ed60", "command": "uname -a | awk '{print $3}'"}
+{"id": "cmd-c73664cdd2", "command": "uname -a; nproc; cat /proc/cpuinfo | grep MHz | head -1"}
+{"id": "cmd-fb4cc07b90", "command": "unset HISTFILE"}
+{"id": "cmd-beee232a2d", "command": "unset HISTFILE ; unset HISTSIZE"}
+{"id": "cmd-9ae621bc12", "command": "unset HISTSIZE"}
+{"id": "cmd-a666321fed", "command": "unshadow /etc/passwd /etc/shadow 2>/dev/null > /tmp/hashes.txt"}
+{"id": "cmd-13bf820502", "command": "unzip"}
+{"id": "cmd-64267e75f0", "command": "unzip -"}
+{"id": "cmd-1ac56c1d6a", "command": "unzip --bad"}
+{"id": "cmd-c236d0f258", "command": "unzip --fake"}
+{"id": "cmd-7ce903add3", "command": "unzip -P password123 test.txt"}
+{"id": "cmd-a46195fc78", "command": "unzip -P password123 test.txt -d /tmp"}
+{"id": "cmd-3a520c3685", "command": "unzip -j test.txt"}
+{"id": "cmd-6e663e5c25", "command": "unzip -j test.txt -d /tmp"}
+{"id": "cmd-fb691033dc", "command": "unzip -l test.txt"}
+{"id": "cmd-932ef0ca9f", "command": "unzip -n test.txt"}
+{"id": "cmd-3bfa52da16", "command": "unzip -o test.txt"}
+{"id": "cmd-83e3f1b573", "command": "unzip -o test.txt -d /tmp"}
+{"id": "cmd-7a378dc930", "command": "unzip -qq test.txt"}
+{"id": "cmd-3d26fda19c", "command": "unzip -qq test.txt -d /tmp"}
+{"id": "cmd-06258f0c1e", "command": "unzip test.txt"}
+{"id": "cmd-7ab8d0c2ab", "command": "unzip test.txt -d /dev/shm"}
+{"id": "cmd-f14f3c3420", "command": "unzip test.txt -d /tmp"}
+{"id": "cmd-dd291cd629", "command": "uptime"}
+{"id": "cmd-e24398bb06", "command": "uptime -p"}
+{"id": "cmd-2061831a59", "command": "uptime -s"}
+{"id": "cmd-270c557d4e", "command": "useradd"}
+{"id": "cmd-af90c16302", "command": "sudo useradd -m -s /bin/bash backup2"}
+{"id": "cmd-5eaa3dbb54", "command": "useradd -m -s /bin/bash hacker"}
+{"id": "cmd-48803a5c0c", "command": "useradd -m -s /bin/bash sysadmin"}
+{"id": "cmd-5a3fd1ed94", "command": "useradd -u 0 -g 0 backdoor 2>&1"}
+{"id": "cmd-9a5a2c7c05", "command": "useradd -u 0 -o -g 0 -s /bin/bash rootuser"}
+{"id": "cmd-dedfe29aba", "command": "useradd -m newuser 2>&1"}
+{"id": "cmd-cdbf5d0d58", "command": "useradd -p password123 hacker 2>&1"}
+{"id": "cmd-c302702b89", "command": "userdel"}
+{"id": "cmd-ea7630467e", "command": "usermod -s /bin/bash www-data"}
+{"id": "cmd-fcd2f92ec2", "command": "usermod -aG root ubuntu"}
+{"id": "cmd-2454ea2b5c", "command": "sudo usermod -aG sudo backup2"}
+{"id": "cmd-eb2af702c0", "command": "usermod -aG sudo ubuntu"}
+{"id": "cmd-7dfb4cf677", "command": "users"}
+{"id": "cmd-8a5eecf275", "command": "virt-what 2>/dev/null"}
+{"id": "cmd-50e721e49c", "command": "w"}
+{"id": "cmd-62753d65a4", "command": "w -f"}
+{"id": "cmd-d3c6e768c6", "command": "w -h"}
+{"id": "cmd-fee41fb3a1", "command": "w -i"}
+{"id": "cmd-69cc22a8f1", "command": "w -s"}

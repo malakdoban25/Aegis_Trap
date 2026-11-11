@@ -1,0 +1,31 @@
+{"id": "cmd-77cc63b054", "command": "xargs -P 4 -I {} ls {}"}
+{"id": "cmd-2fb22d50af", "command": "xargs -a test.txt"}
+{"id": "cmd-5927012084", "command": "xargs -d '\\\\n'"}
+{"id": "cmd-5dcf4fef3c", "command": "xargs -d '\\\\n' -a test.txt"}
+{"id": "cmd-5700bd222f", "command": "xargs -n 1"}
+{"id": "cmd-563d2caee4", "command": "xargs -n 1 ls"}
+{"id": "cmd-f0478fc61a", "command": "nohup ./xmrig -o pool.example:3333 -u wallet >/dev/null 2>&1 &"}
+{"id": "cmd-9151d28ed4", "command": "xxd -p /etc/shadow"}
+{"id": "cmd-7615cd018d", "command": "xxd -r -p <<< '7465737420737472696e67'"}
+{"id": "cmd-3b1185fcf9", "command": "xxd /etc/hostname"}
+{"id": "cmd-07a56a1d2f", "command": "xxd /etc/issue"}
+{"id": "cmd-90f8bfe087", "command": "xxd /etc/hostname | head -5"}
+{"id": "cmd-5c7ead7d34", "command": "xxd /proc/version | head -3"}
+{"id": "cmd-4738c26491", "command": "zip -P password123 -r archive.tar.gz /tmp"}
+{"id": "cmd-87cea3e09a", "command": "zip -d test.txt test.txt"}
+{"id": "cmd-3ff14e6e7e", "command": "zip -e archive.tar.gz test.txt"}
+{"id": "cmd-c4c2a56bc8", "command": "zip -j archive.tar.gz"}
+{"id": "cmd-a814320342", "command": "zip -l test.txt"}
+{"id": "cmd-b9c473e31e", "command": "zip -m archive.tar.gz test.txt"}
+{"id": "cmd-1a86335c7b", "command": "zip -r /tmp/archive.tar.gz /home"}
+{"id": "cmd-826a0c3887", "command": "zip -r /tmp/archive.tar.gz /root"}
+{"id": "cmd-ef5ea4efb8", "command": "zip -r /tmp/archive.tar.gz /var/www"}
+{"id": "cmd-f3efa623b5", "command": "zip -r /tmp/keys.zip ~/.ssh"}
+{"id": "cmd-f385056326", "command": "zip -r archive.tar.gz /tmp"}
+{"id": "cmd-6935b87151", "command": "zip -r0 archive.tar.gz /tmp"}
+{"id": "cmd-9fa0cdb65f", "command": "zip -r9 archive.tar.gz /tmp"}
+{"id": "cmd-bda0cb4641", "command": "zip -rq archive.tar.gz /tmp"}
+{"id": "cmd-0b4c61bfab", "command": "zip -sf test.txt"}
+{"id": "cmd-837186c92c", "command": "zip -u test.txt test.txt"}
+{"id": "cmd-2227dcd179", "command": "zip -v test.txt"}
+{"id": "cmd-0c1d6d38c7", "command": "zmap -p 22 192.168.1.0/24 2>/dev/null"}

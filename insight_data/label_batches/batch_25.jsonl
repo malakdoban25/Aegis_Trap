@@ -1,0 +1,50 @@
+{"id": "cmd-3d65f72d82", "command": "tcpdump -i any port 25"}
+{"id": "cmd-136375442b", "command": "tcpdump -i any port 27017"}
+{"id": "cmd-bdf6d6c3b9", "command": "tcpdump -i any port 3306"}
+{"id": "cmd-f58ba0b69e", "command": "tcpdump -i any port 443"}
+{"id": "cmd-8268b4ec5b", "command": "tcpdump -i any port 4444"}
+{"id": "cmd-272041af8d", "command": "tcpdump -i any port 5432"}
+{"id": "cmd-60c21a4d01", "command": "tcpdump -i any port 6379"}
+{"id": "cmd-1d8e80456e", "command": "tcpdump -i any port 80"}
+{"id": "cmd-e389cde87d", "command": "tcpdump -i any port 8080"}
+{"id": "cmd-a906b395da", "command": "tcpdump -i any src 127.0.0.1"}
+{"id": "cmd-edf03ecfe8", "command": "tcpdump -i any src 127.0.0.1 and dst port 80"}
+{"id": "cmd-3679b93962", "command": "tcpdump -i eth0"}
+{"id": "cmd-07f5c31c44", "command": "tcpdump -i eth0 -n"}
+{"id": "cmd-f8ef7cd316", "command": "tcpdump -i eth0 -nn"}
+{"id": "cmd-0fbe579233", "command": "tcpdump -i eth0 -nnv"}
+{"id": "cmd-1e7a31b844", "command": "tcpdump -i eth0 -nnvv"}
+{"id": "cmd-e753fbf104", "command": "tcpdump -i eth0 -w /tmp/capture.pcap"}
+{"id": "cmd-4b35c894ea", "command": "tcpdump -i lo"}
+{"id": "cmd-821399d4e5", "command": "test -x /usr/bin/gcc && echo gcc-present"}
+{"id": "cmd-ddb3a85910", "command": "tmux ls"}
+{"id": "cmd-3ac02d9021", "command": "tmux new -d -s sys '/tmp/.x/run'"}
+{"id": "cmd-5665b0d971", "command": "top -bn1 | head -5"}
+{"id": "cmd-eb8c0fe07d", "command": "touch -r /bin/ls /tmp/.cache"}
+{"id": "cmd-b99c368b5d", "command": "touch /tmp/.cache"}
+{"id": "cmd-e6db37b6b2", "command": "touch -r /bin/ls /tmp/kworker"}
+{"id": "cmd-68b883dbe7", "command": "sudo -n true && echo ok"}
+{"id": "cmd-8d9363e796", "command": "truncate -s 0 /var/log/auth.log"}
+{"id": "cmd-17ede8d37c", "command": "truncate -s 0 ~/.bash_history"}
+{"id": "cmd-544996b31a", "command": "tty"}
+{"id": "cmd-e0be42772e", "command": "type bash"}
+{"id": "cmd-46f900b4d4", "command": "type file.txt"}
+{"id": "cmd-bad8b33fea", "command": "ufw disable"}
+{"id": "cmd-6a65c2d573", "command": "ufw status 2>/dev/null"}
+{"id": "cmd-f1ba6431f1", "command": "ulimit -a"}
+{"id": "cmd-c65abc715c", "command": "ulimit -n"}
+{"id": "cmd-7d41235700", "command": "ulimit -u"}
+{"id": "cmd-7417f3919c", "command": "umask"}
+{"id": "cmd-835d1927eb", "command": "/bin/uname -a"}
+{"id": "cmd-d8e89b5256", "command": "/bin/uname -smr"}
+{"id": "cmd-8fb2181fd8", "command": "/usr/bin/uname -a"}
+{"id": "cmd-5c0be87ed7", "command": "uname"}
+{"id": "cmd-4edb1c6c3f", "command": "uname --all"}
+{"id": "cmd-28ba533b0f", "command": "uname -a"}
+{"id": "cmd-ff8bc07ca1", "command": "uname -i"}
+{"id": "cmd-ea82fe8292", "command": "uname -m"}
+{"id": "cmd-8bedffbfee", "command": "uname -mr"}
+{"id": "cmd-42d6adf8f9", "command": "uname -n"}
+{"id": "cmd-4df6f72e6d", "command": "uname -o"}
+{"id": "cmd-7599a153db", "command": "uname -p"}
+{"id": "cmd-78f085a045", "command": "uname -r"}

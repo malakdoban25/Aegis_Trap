@@ -53,6 +53,14 @@ def normalize(command):
     return " ".join(command.split())
 
 
+def command_id(command):
+    """Stable entry id from the normalized command (2026-11-11). Labels are joined
+    to commands by this id, so a re-run (new commands, new family tags) must not
+    renumber entries that already have labels."""
+    import hashlib
+    return "cmd-" + hashlib.sha256(normalize(command).encode("utf-8")).hexdigest()[:10]
+
+
 # ---------------------------------------------------------------- sources
 
 def _dataset_inputs(text):
@@ -246,6 +254,42 @@ _FILE_TOOLS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "awk", "s
                "find", "echo", "base64", "shred", "truncate"}
 
 
+def _segments(command):
+    """Split on ; && || | outside quotes (2026-11-11: the old regex split inside
+    quoted strings, so `echo '* * * * * curl … | sh' | crontab -` gave families
+    made of quote and URL fragments). Subshell/group brackets are dropped."""
+    out, buf, quote, i = [], [], None, 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            buf.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(command):
+                buf.append(command[i + 1])
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch == "\\" and i + 1 < len(command):
+            buf.append(command[i:i + 2])
+            i += 1
+        elif ch in "'\"":
+            quote = ch
+            buf.append(ch)
+        elif command.startswith(("&&", "||"), i) or ch in ";|":
+            out.append("".join(buf))
+            buf = []
+            i += 1 if command.startswith(("&&", "||"), i) else 0
+        else:
+            buf.append(ch)
+        i += 1
+    out.append("".join(buf))
+    cleaned = []
+    for seg in out:
+        seg = seg.strip().lstrip("({`").lstrip("$(").rstrip(")}`").strip()
+        if seg:
+            cleaned.append(seg)
+    return cleaned
+
+
 def _base_and_args(segment):
     try:
         tokens = shlex.split(segment)
@@ -262,14 +306,17 @@ def _base_and_args(segment):
 def family(command):
     """Best-effort family tag: base[:detail] per segment, joined with '+' for chains."""
     parts = []
-    for segment in _SPLIT.split(command.strip()):
+    for segment in _segments(command.strip()):
         base, args = _base_and_args(segment)
         if not base:
             continue
-        positional = [a for a in args if not a.startswith("-")]
+        # quoted strings, URLs and addresses are content, not a family detail
+        # (also redirections like 2>/dev/null and $(...) fragments)
+        positional = [a for a in args if not a.startswith("-") and " " not in a and "://" not in a
+                      and not re.match(r"^\d*[<>&]", a) and "$(" not in a and "`" not in a]
         detail = ""
         if base in _SUBCOMMAND_TOOLS and positional:
-            detail = positional[0]
+            detail = positional[0].rstrip(")")
         elif base in _FILE_TOOLS:
             paths = [a for a in positional if "/" in a or a.startswith(".") or a.startswith("~")]
             if paths:
@@ -324,8 +371,8 @@ def main():
         row["chained"] = bool(_SPLIT.search(row["command"]))
         row["unbalanced"] = _unbalanced(row["command"])
     rows.sort(key=lambda r: (REPLY_CLASSES.index(r["reply"]), r["family"], r["command"]))
-    for i, row in enumerate(rows, 1):
-        row["id"] = f"cmd-{i:05d}"
+    for row in rows:
+        row["id"] = command_id(row["command"])
 
     for row in rows:
         # A line cut off mid-quote is a capture artifact, not something typed.

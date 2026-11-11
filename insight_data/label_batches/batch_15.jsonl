@@ -1,0 +1,50 @@
+{"id": "cmd-1829e15790", "command": "ls -la /tmp/.cache"}
+{"id": "cmd-84f5694aae", "command": "ls -la /var/log"}
+{"id": "cmd-d8be89dc00", "command": "ls /var/log"}
+{"id": "cmd-b096587bac", "command": "ls -la ~/.ssh"}
+{"id": "cmd-5158a4b9a8", "command": "lsattr /etc/passwd"}
+{"id": "cmd-b573e94f8d", "command": "lsattr ~/.ssh/authorized_keys"}
+{"id": "cmd-8e5601267c", "command": "lsb_release -a"}
+{"id": "cmd-3aa531778a", "command": "lsb_release -d"}
+{"id": "cmd-a8391c5667", "command": "lsb_release -ds"}
+{"id": "cmd-fdc737de63", "command": "lsb_release -r"}
+{"id": "cmd-a11cc2ffa9", "command": "lsb_release -rs"}
+{"id": "cmd-ade8891466", "command": "lsblk"}
+{"id": "cmd-80315bfc42", "command": "lsblk -J"}
+{"id": "cmd-6e4c898006", "command": "lsblk -a"}
+{"id": "cmd-72c1b0b1e2", "command": "lsblk -b"}
+{"id": "cmd-8a33de5e6c", "command": "lsblk -d"}
+{"id": "cmd-9779e129f7", "command": "lsblk -f"}
+{"id": "cmd-9a982ed067", "command": "lsblk -j"}
+{"id": "cmd-7ea2286592", "command": "lsblk -l"}
+{"id": "cmd-bb52a06a57", "command": "lsblk -m"}
+{"id": "cmd-52120f54d3", "command": "lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT"}
+{"id": "cmd-24a402f670", "command": "lsblk -o NAME,SIZE,TYPE,MOUNTPOINT"}
+{"id": "cmd-a5d65079f0", "command": "lsblk -o NAME,SIZE,TYPE,MOUNTPOINT,UUID"}
+{"id": "cmd-1dd72bc425", "command": "lsblk -o NAME,SIZE,TYPE,MOUNTPOINT,UUID,FSTYPE"}
+{"id": "cmd-be135d0c84", "command": "lsblk -p"}
+{"id": "cmd-7dc4c76176", "command": "lsblk -p -f"}
+{"id": "cmd-d7db9162e5", "command": "lsblk -p -o NAME,SIZE,TYPE,MOUNTPOINT"}
+{"id": "cmd-7da5335a2a", "command": "lsblk -r"}
+{"id": "cmd-9978aaf378", "command": "lsblk -d | grep -v NAME"}
+{"id": "cmd-859a911612", "command": "lsblk | grep disk"}
+{"id": "cmd-e913c7f9ac", "command": "lscpu"}
+{"id": "cmd-986b8a29f0", "command": "lscpu | grep \"Model name\""}
+{"id": "cmd-f850fcc8bb", "command": "lscpu | grep 'Model name'"}
+{"id": "cmd-30fd292978", "command": "lscpu | grep -i cpu"}
+{"id": "cmd-c88798e442", "command": "lscpu | grep -i hypervisor"}
+{"id": "cmd-11616e093c", "command": "lscpu | grep Architecture"}
+{"id": "cmd-bf03d887bd", "command": "lscpu | grep Hypervisor"}
+{"id": "cmd-afd0dd76c8", "command": "lscpu | grep Model"}
+{"id": "cmd-9200876625", "command": "lscpu | grep Model name"}
+{"id": "cmd-05c3a756e0", "command": "lshw"}
+{"id": "cmd-d798316f45", "command": "lshw -c network"}
+{"id": "cmd-85434d3fe6", "command": "lshw -c storage"}
+{"id": "cmd-da23b76dbf", "command": "lshw -short"}
+{"id": "cmd-300a9f4e72", "command": "lsmod"}
+{"id": "cmd-a0d951747a", "command": "lsmod | grep -i hv_"}
+{"id": "cmd-2faa0b28d5", "command": "lsmod | grep -i hyperv"}
+{"id": "cmd-523f8943b1", "command": "lsmod | grep -i vbox"}
+{"id": "cmd-5a11950ca7", "command": "lsmod | grep -i vmw"}
+{"id": "cmd-d69bb62c04", "command": "lsmod | grep ena"}
+{"id": "cmd-56af077977", "command": "lsmod | grep nvidia"}

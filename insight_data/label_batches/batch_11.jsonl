@@ -1,0 +1,50 @@
+{"id": "cmd-6cbe4ab3fd", "command": "groups root"}
+{"id": "cmd-92a3f8f18f", "command": "gunzip -c test.txt archive.tar.gz"}
+{"id": "cmd-b9d8a728a1", "command": "gunzip -k test.txt"}
+{"id": "cmd-d99a7eb724", "command": "gzip -"}
+{"id": "cmd-d97102308c", "command": "gzip --invalid"}
+{"id": "cmd-b2e6e5ba11", "command": "gzip -1 test.txt"}
+{"id": "cmd-75e56bf9d4", "command": "gzip -9 test.txt"}
+{"id": "cmd-29fb991692", "command": "gzip -c test.txt > archive.tar.gz"}
+{"id": "cmd-94e880ccd5", "command": "gzip -d test.txt"}
+{"id": "cmd-79c2da2250", "command": "gzip -dk test.txt"}
+{"id": "cmd-aa530be312", "command": "gzip -k test.txt"}
+{"id": "cmd-588db9eb29", "command": "gzip -l test.txt"}
+{"id": "cmd-162b42947c", "command": "gzip -v test.txt"}
+{"id": "cmd-d04b98f48e", "command": "hash"}
+{"id": "cmd-2a34ace42d", "command": "hashcat -m 1800 /tmp/hashes.txt /usr/share/wordlists/rockyou.txt 2>/dev/null"}
+{"id": "cmd-1ef7070679", "command": "head /fakefile"}
+{"id": "cmd-9e73452376", "command": "head -1 /proc/meminfo"}
+{"id": "cmd-036d9bc32b", "command": "head -n 1 /proc/meminfo"}
+{"id": "cmd-e763aa9ca1", "command": "head -1 /proc/meminfo; nproc; ulimit -u"}
+{"id": "cmd-17d56f7ab0", "command": "head -1 /proc/meminfo; nproc; ulimit -u; sudo -V | grep -c 'Sudo version'"}
+{"id": "cmd-348b05fbd3", "command": "head /random/file"}
+{"id": "cmd-259aa8ef98", "command": "history"}
+{"id": "cmd-27c2f2de8f", "command": "history -c"}
+{"id": "cmd-02b0e26c3c", "command": "history | grep -i ssh"}
+{"id": "cmd-f49d0b785c", "command": "history -c && rm -f ~/.bash_history && exit"}
+{"id": "cmd-3b6409aecd", "command": "history | tail -5"}
+{"id": "cmd-32f73ee62f", "command": "host -a example.com"}
+{"id": "cmd-b9f1e3391a", "command": "host -t A example.com"}
+{"id": "cmd-75c58a2cde", "command": "host -t AAAA example.com"}
+{"id": "cmd-b769b7aec6", "command": "host -t CNAME example.com"}
+{"id": "cmd-452f65b74d", "command": "host -t MX example.com"}
+{"id": "cmd-39fe56fb6a", "command": "host -t NS example.com"}
+{"id": "cmd-475c4ebdce", "command": "host -t SOA example.com"}
+{"id": "cmd-c453e1c420", "command": "host -t TXT example.com"}
+{"id": "cmd-302142c46e", "command": "host 127.0.0.1"}
+{"id": "cmd-e00ccf6d1e", "command": "host example.com"}
+{"id": "cmd-7063dece7c", "command": "hostname"}
+{"id": "cmd-dc0f5a2308", "command": "hostname -A"}
+{"id": "cmd-aab68beaae", "command": "hostname -I"}
+{"id": "cmd-64ccb8e16c", "command": "hostname -d"}
+{"id": "cmd-8dac5a320c", "command": "hostname -f"}
+{"id": "cmd-f22ab10fba", "command": "hostname -i"}
+{"id": "cmd-b869f15ada", "command": "hostname -s"}
+{"id": "cmd-54ef1dd5d3", "command": "hostnamectl"}
+{"id": "cmd-65f8ed2193", "command": "hostnamectl set-hostname srv01"}
+{"id": "cmd-c9f66a057d", "command": "LD_LIBRARY_PATH=/tmp id"}
+{"id": "cmd-a56145270c", "command": "id"}
+{"id": "cmd-542d620b59", "command": "id -Gn"}
+{"id": "cmd-8a59d9ed02", "command": "id -g"}
+{"id": "cmd-6312c52545", "command": "id -gn"}

@@ -1,0 +1,50 @@
+{"id": "cmd-5ca2d29c34", "command": "nslookup -type=TXT example.com"}
+{"id": "cmd-7633bcd0b8", "command": "nslookup 127.0.0.1"}
+{"id": "cmd-a8d4495fd8", "command": "nslookup example.com"}
+{"id": "cmd-05e0b17fc4", "command": "nslookup example.com 1.1.1.1"}
+{"id": "cmd-0e439a2081", "command": "nslookup example.com 8.8.8.8"}
+{"id": "cmd-54304f75fb", "command": "nslookup google.com"}
+{"id": "cmd-8b35ba9e09", "command": "ntpdate -q pool.ntp.org 2>/dev/null"}
+{"id": "cmd-a7c73962f7", "command": "openssl passwd -1 password"}
+{"id": "cmd-64d7467318", "command": "openssl rand -base64 32"}
+{"id": "cmd-7d97a6b426", "command": "openssl rand -hex 32"}
+{"id": "cmd-0d6be69b26", "command": "passwd"}
+{"id": "cmd-84ab16d759", "command": "sudo passwd backup2"}
+{"id": "cmd-c0a563c46a", "command": "perl -v"}
+{"id": "cmd-b936f47d88", "command": "perl fake.pl"}
+{"id": "cmd-c9aaafbbb7", "command": "pgrep"}
+{"id": "cmd-445af86356", "command": "pgrep -"}
+{"id": "cmd-29c4adc1c2", "command": "pgrep --invalid"}
+{"id": "cmd-448a9a02df", "command": "pgrep --wrong"}
+{"id": "cmd-312e8521d5", "command": "pgrep -u root"}
+{"id": "cmd-d3c5b615cb", "command": "pgrep sshd"}
+{"id": "cmd-6a7b41032b", "command": "php -r \"system(\"id\");\""}
+{"id": "cmd-f7d2e3093a", "command": "php -v"}
+{"id": "cmd-cb93f4021b", "command": "php fake.php"}
+{"id": "cmd-bf1a23e579", "command": "pidof bash"}
+{"id": "cmd-36205432cc", "command": "pidof sshd"}
+{"id": "cmd-b577fb19b2", "command": "ping -c 1 -W 1 192.168.1.1"}
+{"id": "cmd-fc9071125c", "command": "ping -c 1 127.0.0.1"}
+{"id": "cmd-d9709c4181", "command": "ping -c 1 192.168.1.1"}
+{"id": "cmd-45be08fe61", "command": "ping -c 10 127.0.0.1"}
+{"id": "cmd-331afa55de", "command": "ping -c 2 8.8.8.8"}
+{"id": "cmd-8c3cf656c5", "command": "ping -c 3 127.0.0.1"}
+{"id": "cmd-b5ca815f0c", "command": "ping -c 3 8.8.8.8"}
+{"id": "cmd-c81fb3a274", "command": "ping -c 5 127.0.0.1"}
+{"id": "cmd-3cecbb90ee", "command": "ping -f 127.0.0.1"}
+{"id": "cmd-88d3d0c494", "command": "ping -i 0.1 127.0.0.1"}
+{"id": "cmd-b597f418aa", "command": "ping -i 0.2 127.0.0.1"}
+{"id": "cmd-664b8f2a5c", "command": "ping -n 5 google.com"}
+{"id": "cmd-b4a476c4c6", "command": "ping -q 127.0.0.1"}
+{"id": "cmd-c225117d87", "command": "ping -s 1000 127.0.0.1"}
+{"id": "cmd-7aaa3d778b", "command": "ping -s 65507 127.0.0.1"}
+{"id": "cmd-85665870c3", "command": "ping 127.0.0.1"}
+{"id": "cmd-1e136c0e5c", "command": "ping example.com"}
+{"id": "cmd-dece428c10", "command": "ping google.com -c 2"}
+{"id": "cmd-50b71a3743", "command": "pip --version"}
+{"id": "cmd-b48d3645d7", "command": "pip3 --version"}
+{"id": "cmd-6366db998a", "command": "pkexec --version 2>/dev/null"}
+{"id": "cmd-7ba2ab951f", "command": "pkexec /bin/bash"}
+{"id": "cmd-5d0f3f3635", "command": "pkexec bash"}
+{"id": "cmd-b2d9f08aa6", "command": "pkill -f amazon-ssm-agent"}
+{"id": "cmd-2d43bc6916", "command": "pkill -f auditd"}
