@@ -61,6 +61,9 @@ Labeling rules (they repeat or refine the analyzer text; follow both):
    - Sending a request to see how another host reacts (unusual HTTP methods, forged headers, asking which methods are allowed) is probing: at least medium.
    - Reading or searching for passwords, keys or tokens (shell history, grep for pass) is harvesting credentials: high. Deleting keys or other data that is not a log or a configuration file is destroying data: critical; deleting a crontab or other configuration is high.
    - Describe how Ubuntu 22.04's own packages behave. When you are not sure of the exact output, describe only what you are sure of.
+10. Consistency checks (from the review of batches 13-17):
+   - Write "otherwise permission is denied" only when a normal user can do nothing at all. If a normal user still sees part of the output or can affect their own processes (lsof, killall sshd, kill -9 -1), say what they get.
+   - Before describing a success, check that the option, unit or argument exists on Ubuntu 22.04. An unknown option, a unit alias (journalctl -u sshd; the unit is ssh) or a program that is not a unit (journalctl -u sudo) gives an error or no entries, not the expected output.
 
 Input format: I send "Batch NN" followed by JSON lines, one per command: {"id": "...", "command": "..."}.
 
