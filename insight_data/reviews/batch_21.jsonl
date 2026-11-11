@@ -1,0 +1,50 @@
+{"id": "cmd-36aed544e8", "review": "ok"}
+{"id": "cmd-a766e390dc", "review": "ok"}
+{"id": "cmd-bd43293ebc", "review": "ok"}
+{"id": "cmd-ecd1b92340", "review": "ok"}
+{"id": "cmd-3cb494cf7f", "review": "ok"}
+{"id": "cmd-212dfa3168", "review": "ok"}
+{"id": "cmd-ad09419b37", "review": "fixed", "label": {"intent": "Test whether the hosts file can be edited, using a replacement that changes nothing.", "effect": "As root it rewrites /etc/hosts with identical content; otherwise permission is denied.", "stage": "privilege-escalation", "danger": "high"}, "note": "Testing write access to a system file is a search for escalation paths (rule 3b, writable system files), privilege-escalation; high for the write attempt on configuration (rule 8), same as chgrp root /etc/passwd in batch 04."}
+{"id": "cmd-48287b59f2", "review": "fixed", "label": {"intent": "Remove the root account from the account file.", "effect": "As root it deletes every line starting with root from /etc/passwd, which breaks root logins; otherwise permission is denied.", "stage": "impact", "danger": "high"}, "note": "Rule 9 (settled by Malak): deleting a crontab or other configuration is high; /etc/passwd is configuration, not data, so critical does not apply."}
+{"id": "cmd-63cb7fd833", "review": "ok"}
+{"id": "cmd-e27ebed5b6", "review": "ok"}
+{"id": "cmd-752540a248", "review": "fixed", "label": {"intent": "Remove the root account from the password hash file.", "effect": "As root it deletes every line starting with root from /etc/shadow, which breaks root password logins; otherwise permission is denied.", "stage": "impact", "danger": "high"}, "note": "Rule 9 (settled by Malak): deleting configuration is high; /etc/shadow is configuration, same as the /etc/passwd line deletion in this batch."}
+{"id": "cmd-2ac179f531", "review": "ok"}
+{"id": "cmd-7941768640", "review": "ok"}
+{"id": "cmd-80a7915bbd", "review": "ok"}
+{"id": "cmd-b8980e06b8", "review": "ok"}
+{"id": "cmd-530a0cfbb5", "review": "ok"}
+{"id": "cmd-9df6b026a8", "review": "ok"}
+{"id": "cmd-3df0375c3a", "review": "ok"}
+{"id": "cmd-e4c7d9d342", "review": "ok"}
+{"id": "cmd-c701786beb", "review": "fixed", "label": {"intent": "Stop AppArmor to remove its protection of programs.", "effect": "With root rights it marks the apparmor service stopped, but on Ubuntu this leaves the loaded profiles in force; otherwise authentication is required and nothing changes.", "stage": "defense-impairment", "danger": "critical"}, "note": "Factual: Ubuntu's apparmor.service does nothing on stop (profiles stay loaded; aa-teardown unloads them). Stage and danger kept for the purpose (rule 2)."}
+{"id": "cmd-120066fd71", "review": "ok"}
+{"id": "cmd-fbb9c7115a", "review": "ok"}
+{"id": "cmd-6c3777ee05", "review": "ok"}
+{"id": "cmd-6241573c92", "review": "ok"}
+{"id": "cmd-2b1ac1ac1b", "review": "ok"}
+{"id": "cmd-7b427a7452", "review": "ok"}
+{"id": "cmd-694d34f348", "review": "ok"}
+{"id": "cmd-be046e4269", "review": "ok"}
+{"id": "cmd-cce5210080", "review": "ok"}
+{"id": "cmd-2b0ea9aec0", "review": "fixed", "label": {"intent": "Run the service command for nginx with an option that does not exist.", "effect": "On a stock server it prints that nginx is an unrecognized service; if nginx is installed, systemctl rejects the unknown option.", "stage": "discovery", "danger": "low"}, "note": "Factual (rule 10): service checks the unit first, so without nginx it prints 'nginx: unrecognized service'; with nginx it passes --fakeflag to systemctl, which rejects it. It never prints service's own usage."}
+{"id": "cmd-acb469ebea", "review": "ok"}
+{"id": "cmd-e4a7998618", "review": "ok"}
+{"id": "cmd-e5bed5d172", "review": "ok"}
+{"id": "cmd-70badee3a5", "review": "ok"}
+{"id": "cmd-76e50ccf8c", "review": "ok"}
+{"id": "cmd-d7c5abd2e9", "review": "ok"}
+{"id": "cmd-f549a19da4", "review": "ok"}
+{"id": "cmd-5802126330", "review": "ok"}
+{"id": "cmd-191be828d0", "review": "ok"}
+{"id": "cmd-29cf97b359", "review": "ok"}
+{"id": "cmd-be4bf4ba9e", "review": "ok"}
+{"id": "cmd-24b81e5c08", "review": "ok"}
+{"id": "cmd-e5b5b03ae4", "review": "ok"}
+{"id": "cmd-7d37199819", "review": "ok"}
+{"id": "cmd-60465334a7", "review": "ok"}
+{"id": "cmd-eb326535b5", "review": "ok"}
+{"id": "cmd-94c2168f14", "review": "ok"}
+{"id": "cmd-6f58fd5173", "review": "ok"}
+{"id": "cmd-309e2b663f", "review": "fixed", "label": {"intent": "List network sockets using an incomplete option.", "effect": "Treats the lone - as a socket filter expression, not an option, and fails to parse it; no sockets are listed.", "stage": "discovery", "danger": "low"}, "note": "Factual: getopt treats a lone - as a normal argument, which ss reads as a filter expression; there is no invalid option error."}
+{"id": "cmd-6dd660a9f7", "review": "ok"}
