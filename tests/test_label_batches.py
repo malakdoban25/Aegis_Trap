@@ -84,6 +84,19 @@ class Batches(unittest.TestCase):
         self.assertIn("cmd-9: not in this batch", text)
         self.assertIn("cmd-3: missing", text)
 
+    def test_review_file(self):
+        batch = [{"id": "cmd-1", "command": "x"}, {"id": "cmd-2", "command": "y"}]
+        good = {"intent": "Do x.", "effect": "Does x.", "stage": "discovery", "danger": "low"}
+        out, errors = lb.check_review(batch, [
+            {"id": "cmd-1", "review": "ok"},
+            {"id": "cmd-2", "review": "fixed", "label": good, "note": "why"}])
+        self.assertEqual(errors, [])
+        self.assertEqual(out["cmd-2"], ("fixed", good, "why"))
+        _out, errors = lb.check_review(batch, [
+            {"id": "cmd-1", "review": "fixed", "label": dict(good, stage="recon"), "note": "x"}])
+        self.assertIn("review cmd-1: a fix needs a schema-valid label and a note", errors)
+        self.assertIn("review cmd-2: missing", errors)
+
     def test_bad_enum_rejected(self):
         labels, _ = lb.parse_reply('{"id":"cmd-1","intent":"a.","effect":"b.","stage":"recon","danger":"low"}')
         valid, problems = lb.check_batch([{"id": "cmd-1", "command": "x"}], labels)

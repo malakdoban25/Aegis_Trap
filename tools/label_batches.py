@@ -13,10 +13,11 @@ make   Splits insight_data/commands.jsonl into batches of BATCH_SIZE, sorted by
 check  Every reply file must contain exactly the batch's ids, once each, and every
        label must pass backend/insight_schema.validate (same check as inference).
        Reports problems per batch; nothing is written.
-merge  Joins the valid labels with their commands into labeled.jsonl:
+merge  Rebuilds labeled.jsonl from the label files and the review files
+       (insight_data/reviews/batch_NN.jsonl, written by the reviewer):
        {"id", "command", "family", "label": {intent, effect, stage, danger},
-        "prompt_version", "review": "pending"}. The review status is changed when
-       Claude reviews the entry (next step); the split and train.jsonl come after.
+        "prompt_version", "review": "ok" | "fixed" | "pending"}; a fixed entry also
+       keeps "labeler_label" and "review_note". The split and train.jsonl come after.
 
 Labels are untrusted text from a model: they are only parsed as JSON and checked
 against the schema, never executed or rendered.
@@ -36,6 +37,7 @@ COMMANDS = os.path.join(DATA, "commands.jsonl")
 BATCH_DIR = os.path.join(DATA, "label_batches")
 LABEL_DIR = os.path.join(DATA, "labels")
 LABELED = os.path.join(DATA, "labeled.jsonl")
+REVIEW_DIR = os.path.join(DATA, "reviews")
 BATCH_SIZE = 50
 
 
@@ -138,6 +140,37 @@ def _check_all():
     return results
 
 
+def check_review(batch, rows):
+    """Review file of one batch (insight_data/reviews/batch_NN.jsonl), one line per id:
+    {"id", "review": "ok"} or {"id", "review": "fixed", "label": {4 fields}, "note": "..."}.
+    Returns ({id: (status, corrected label or None, note)}, errors)."""
+    want = {b["id"] for b in batch}
+    out, errors = {}, []
+    for r in rows:
+        cid, status = r.get("id"), r.get("review")
+        if cid not in want:
+            errors.append(f"review {cid}: not in this batch")
+        elif cid in out:
+            errors.append(f"review {cid}: reviewed twice")
+        elif status == "ok":
+            out[cid] = ("ok", None, r.get("note", ""))
+        elif status == "fixed":
+            label = insight_schema.validate(r.get("label"))
+            if label is None or not r.get("note"):
+                errors.append(f"review {cid}: a fix needs a schema-valid label and a note")
+            else:
+                out[cid] = ("fixed", label, r["note"])
+        else:
+            errors.append(f"review {cid}: review must be ok or fixed")
+    errors += [f"review {cid}: missing" for cid in sorted(want - set(out))] if rows else []
+    return out, errors
+
+
+def _reviews(name, batch):
+    path = os.path.join(REVIEW_DIR, name)
+    return check_review(batch, _read_jsonl(path)) if os.path.exists(path) else (None, [])
+
+
 def cmd_check():
     total = ok = 0
     for name, (batch, valid, errors) in _check_all().items():
@@ -146,28 +179,39 @@ def cmd_check():
             print(f"{name}: no reply yet")
             continue
         ok += len(valid)
-        print(f"{name}: {len(valid)}/{len(batch)} valid" + ("" if not errors else f", {len(errors)} problems"))
-        for e in errors:
+        reviews, rerrors = _reviews(name, batch)
+        status = "not reviewed" if reviews is None else \
+            f"reviewed, {sum(1 for s, _l, _n in reviews.values() if s == 'fixed')} fixed"
+        print(f"{name}: {len(valid)}/{len(batch)} valid, {status}"
+              + ("" if not errors + rerrors else f", {len(errors + rerrors)} problems"))
+        for e in errors + rerrors:
             print("   ", e)
     print(f"total: {ok}/{total} valid labels")
 
 
 def cmd_merge():
+    """Rebuild labeled.jsonl from the label and review files (they are the source of truth)."""
     commands = {c["id"]: c for c in _read_jsonl(COMMANDS)}
-    rows = _read_jsonl(LABELED) if os.path.exists(LABELED) else []
-    have = {r["id"] for r in rows}
-    added = 0
-    for _name, (_batch, valid, _errors) in _check_all().items():
+    rows, counts = [], {"ok": 0, "fixed": 0, "pending": 0}
+    for name, (batch, valid, _errors) in _check_all().items():
+        reviews, rerrors = _reviews(name, batch)
+        if rerrors:
+            sys.exit(f"{name}: fix the review file first ({rerrors[0]})")
         for cid, label in valid.items():
-            if cid in have or cid not in commands:
+            if cid not in commands:
                 continue
             c = commands[cid]
-            rows.append({"id": cid, "command": c["command"], "family": c["family"], "label": label,
-                         "prompt_version": insight_schema.PROMPT_VERSION, "review": "pending"})
-            have.add(cid)
-            added += 1
+            status, fixed, note = (reviews or {}).get(cid, ("pending", None, ""))
+            row = {"id": cid, "command": c["command"], "family": c["family"], "label": fixed or label,
+                   "prompt_version": insight_schema.PROMPT_VERSION, "review": status}
+            if fixed:
+                row["labeler_label"] = label      # kept to measure the labeler's accuracy
+                row["review_note"] = note
+            rows.append(row)
+            counts[status] += 1
     _write_jsonl(LABELED, rows)
-    print(f"added {added}; {len(rows)} labeled entries -> {LABELED}")
+    print(f"{len(rows)} labeled entries ({counts['ok']} ok, {counts['fixed']} fixed, "
+          f"{counts['pending']} pending review) -> {LABELED}")
 
 
 if __name__ == "__main__":
