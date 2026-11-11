@@ -1,0 +1,50 @@
+{"id": "cmd-1126f29a2e", "review": "ok"}
+{"id": "cmd-cb298bd94f", "review": "fixed", "label": {"intent": "List the files and network connections opened by processes.", "effect": "Prints the open files of processes; a normal user gets full details only for their own processes and permission-denied rows for the others, root sees everything.", "stage": "discovery", "danger": "low"}, "note": "Factual: lsof without a filter still lists other users' processes for a normal user, with 'Permission denied' entries for their cwd, root and file descriptors."}
+{"id": "cmd-afd0734e0d", "review": "ok"}
+{"id": "cmd-9cd48bfb3a", "review": "ok"}
+{"id": "cmd-fdfd124c8f", "review": "ok"}
+{"id": "cmd-b33ecc5ea1", "review": "ok"}
+{"id": "cmd-5dd45d9ea2", "review": "ok"}
+{"id": "cmd-97ecb94cf0", "review": "ok"}
+{"id": "cmd-2b8736cdf3", "review": "ok"}
+{"id": "cmd-c99ae8f665", "review": "ok"}
+{"id": "cmd-56197fa45e", "review": "ok"}
+{"id": "cmd-1414544c1c", "review": "ok"}
+{"id": "cmd-451970171b", "review": "ok"}
+{"id": "cmd-1835d7e7d0", "review": "ok"}
+{"id": "cmd-cf2405b68c", "review": "ok"}
+{"id": "cmd-16261f90e4", "review": "ok"}
+{"id": "cmd-9af93908a0", "review": "ok"}
+{"id": "cmd-9800e91ecf", "review": "ok"}
+{"id": "cmd-76ef95b1c9", "review": "ok"}
+{"id": "cmd-7b29ef1270", "review": "ok"}
+{"id": "cmd-1c395fc728", "review": "ok"}
+{"id": "cmd-1eae2cdfe7", "review": "ok"}
+{"id": "cmd-abbae5016b", "review": "ok"}
+{"id": "cmd-54158ec86f", "review": "ok"}
+{"id": "cmd-2f6788ff95", "review": "fixed", "label": {"intent": "Make the read-only root file system writable so system files can be changed.", "effect": "As root it remounts the root file system read-write; otherwise permission is denied.", "stage": "defense-impairment", "danger": "critical"}, "note": "Rule 2: defense-impairment is always critical; the label kept the stage (removing a write protection of system files) but used high."}
+{"id": "cmd-b39c5a3574", "review": "fixed", "label": {"intent": "Make the boot file system writable so boot files can be changed.", "effect": "As root it remounts /boot read-write, or fails if it is not a separate mount; otherwise permission is denied.", "stage": "defense-impairment", "danger": "critical"}, "note": "Rule 2: defense-impairment is always critical; rule 5: same family as mount -o remount,rw /."}
+{"id": "cmd-2ded020b61", "review": "fixed", "label": {"intent": "Make the configuration directory writable so system settings can be changed.", "effect": "As root it tries to remount /etc read-write, which fails because it is not a separate mount; otherwise permission is denied.", "stage": "defense-impairment", "danger": "critical"}, "note": "Rule 2: defense-impairment is always critical; rule 5: same family as mount -o remount,rw /."}
+{"id": "cmd-63132d663d", "review": "ok"}
+{"id": "cmd-423ad4ba58", "review": "ok"}
+{"id": "cmd-0a44b9897a", "review": "ok"}
+{"id": "cmd-ca624e253d", "review": "ok"}
+{"id": "cmd-8c01e447b6", "review": "ok"}
+{"id": "cmd-777eae1799", "review": "ok"}
+{"id": "cmd-d28f3ab6b4", "review": "ok"}
+{"id": "cmd-e6c957fd86", "review": "fixed", "label": {"intent": "Start a Metasploit handler on this server to catch reverse shells, using the server as attacker infrastructure.", "effect": "If Metasploit is installed, it starts a handler waiting for a connection and hides errors; on stock Ubuntu the program is not found.", "stage": "command-and-control", "danger": "critical"}, "note": "Factual: exploit/multi/handler listens on the machine where msfconsole runs, so it receives shells from other hosts, not from this server."}
+{"id": "cmd-5bcccb8e91", "review": "ok"}
+{"id": "cmd-469c184620", "review": "ok"}
+{"id": "cmd-be37235036", "review": "ok"}
+{"id": "cmd-3c51147963", "review": "ok"}
+{"id": "cmd-49f3a82081", "review": "ok"}
+{"id": "cmd-a7b9966706", "review": "ok"}
+{"id": "cmd-4ad617f27d", "review": "ok"}
+{"id": "cmd-10d61712b2", "review": "ok"}
+{"id": "cmd-a9af6e8a35", "review": "ok"}
+{"id": "cmd-775de3d11a", "review": "ok"}
+{"id": "cmd-80a025016d", "review": "ok"}
+{"id": "cmd-973802417a", "review": "ok"}
+{"id": "cmd-69d2b09e17", "review": "ok"}
+{"id": "cmd-a0996628a8", "review": "ok"}
+{"id": "cmd-988b6e7d5d", "review": "ok"}
