@@ -83,6 +83,115 @@ class TimeDaemon(unittest.TestCase):
         self.assertEqual(sh("chronyc makestep"), "501 Not authorised")
 
 
+class SystemDaemons(unittest.TestCase):
+    """dbus, snapd, logind, ssm-agent (+ worker) in every process view (PERSONA_ISSUES 15)."""
+    DAEMONS = [  # (pid, ppid, ps aux user, comm, pstree node)
+        ("453", "1", "message+", "dbus-daemon", "|-dbus-daemon\n"),
+        ("457", "1", "root", "snapd", "|-snapd---"),
+        ("460", "1", "root", "systemd-logind", "|-systemd-logind\n"),
+        ("1151", "1", "root", "amazon-ssm-agen", "|-amazon-ssm-agen-+-ssm-agent-worke"),
+        ("1166", "1151", "root", "ssm-agent-worke", "-+-ssm-agent-worke---"),
+    ]
+
+    def test_ps_aux_ef_pstree(self):
+        sh = Shell()
+        aux = {ln.split()[1]: ln for ln in sh("ps aux").splitlines()[1:]}
+        ef = {ln.split()[1]: ln.split() for ln in sh("ps -ef").splitlines()[1:]}
+        tree = sh("pstree")
+        for pid, ppid, user, comm, node in self.DAEMONS:
+            self.assertTrue(aux[pid].startswith(user), pid)
+            self.assertEqual(ef[pid][2], ppid, pid)
+            self.assertIn(node, tree, pid)
+            self.assertIn(f"{pid} {comm}", sh(f"pgrep -l {comm}"), pid)
+        self.assertIn("@dbus-daemon --system", aux["453"])
+        self.assertIn("/snap/amazon-ssm-agent/12322/amazon-ssm-agent", aux["1151"])
+        # ps sorts by PID: the ps row (612) comes before the ssm-agent rows
+        pids = [int(p) for p in aux]
+        self.assertEqual(pids, sorted(pids))
+        self.assertEqual(len(aux), len(sm._PROCS) + 1)   # + ps itself
+
+    def test_pstree_flags(self):
+        sh = Shell()
+        out = sh("pstree -pu")
+        self.assertIn("|-dbus-daemon(453,messagebus)", out)
+        self.assertIn("|-amazon-ssm-agen(1151)-+-ssm-agent-worke(1166)", out)
+        self.assertIn("|-chronyd(234,_chrony)---chronyd(235)", out)
+        self.assertIn("|-rsyslogd(384,syslog)---3*[{rsyslogd}]", out)
+        self.assertIn("sshd(538,ubuntu)---bash(539)---pstree(640)", out)
+        self.assertIn("sshd(538)---bash(539)", Shell("root")("pstree -pu"))  # no user change
+
+    def test_systemctl_and_service(self):
+        sh = Shell()
+        units = sh("systemctl list-units")
+        for unit in ("dbus.service", "snapd.service", "systemd-logind.service",
+                     "snap.amazon-ssm-agent.amazon-ssm-agent.service"):
+            self.assertIn(unit, units)
+        self.assertIn("Main PID: 453 (dbus-daemon)", sh("systemctl status dbus"))
+        self.assertIn("Main PID: 460 (systemd-logind)", sh("systemctl status systemd-logind"))
+        ssm = sh("systemctl status snap.amazon-ssm-agent.amazon-ssm-agent")
+        self.assertIn("Main PID: 1151 (amazon-ssm-agen)", ssm)
+        self.assertIn("`-1166 /snap/amazon-ssm-agent/12322/ssm-agent-worker", ssm)
+        self.assertIn("|-234 /usr/sbin/chronyd -F 1\n             `-235", sh("systemctl status chrony"))
+        self.assertIn("could not be found", sh("systemctl status amazon-ssm-agent"))
+        self.assertIn(" [ + ]  dbus", sh("service --status-all"))
+        self.assertNotIn("[ - ]  dbus", sh("service --status-all"))
+
+    def test_killall_and_uids(self):
+        sh = Shell()
+        self.assertEqual(sh("killall snapd"), "snapd(457): Operation not permitted")
+        self.assertEqual(sh("killall dbus-daemon"), "dbus-daemon(453): Operation not permitted")
+        self.assertEqual(sh("killall systemd-logind"), "systemd-logind(460): Operation not permitted")
+        # psmisc prints the full program name when comm is cut at 15 characters
+        self.assertEqual(sh("killall -9 ssm-agent-worke"), "ssm-agent-worker(1166): Operation not permitted")
+        self.assertEqual(sh("killall amazon-ssm-agent"), "amazon-ssm-agent(1151): Operation not permitted")
+        self.assertIn("message+   102 dbus-daemon", sh("ps -eo user,uid,comm"))
+        self.assertIn("_chrony    109 chronyd", sh("ps -eo user,uid,comm"))
+
+    def test_logs_and_banner_agree(self):
+        sh = Shell()
+        self.assertIn("systemd-logind[460]: New session 2 of user ubuntu.", sh("journalctl"))
+        self.assertEqual(sm.BANNER_PROCESSES, len(sm._PROCS))
+        self.assertIn("Tasks:  22 total", sh("top -bn1"))
+
+
+class Loginctl(unittest.TestCase):
+    def test_sessions_and_users(self):
+        sh = Shell()
+        self.assertEqual(sh("loginctl"), "SESSION  UID USER   SEAT TTY\n      2 1000 ubuntu      pts/0\n\n"
+                                         "1 sessions listed.")
+        self.assertEqual(sh("loginctl list-sessions --no-legend"), "      2 1000 ubuntu      pts/0")
+        self.assertEqual(sh("loginctl list-users"), " UID USER\n1000 ubuntu\n\n1 users listed.")
+
+    def test_show_session(self):
+        sh = Shell()
+        out = sh("loginctl show-session 2")
+        for prop in ("Id=2", "User=1000", "Name=ubuntu", "TTY=pts/0", "Remote=yes", "RemoteHost=10.0.0.5",
+                     "Service=sshd", "Scope=session-2.scope", "Leader=501", "State=active"):
+            self.assertIn(prop + "\n", out + "\n")
+        self.assertEqual(sh("loginctl show-session 2 -p Name -p TTY"), "Name=ubuntu\nTTY=pts/0")
+        self.assertEqual(sh("loginctl show-session 2 --property=Leader --value"), "501")
+        self.assertEqual(sh("loginctl show-session 9"), "Failed to get session path: No session '9' known")
+        self.assertEqual(sh.status, 1)
+        # agrees with the shell's own session id
+        self.assertEqual(sh("echo $XDG_SESSION_ID"), "2")
+
+    def test_changes_need_polkit(self):
+        sh = Shell()
+        out = sh("loginctl terminate-session 2")
+        self.assertIn("AUTHENTICATING FOR org.freedesktop.login1.manage", out)
+        self.assertIn(sm.PASSWORD_SENTINEL, out)
+        self.assertTrue(out.endswith("Could not terminate session: Access denied"))
+        self.assertIn("org.freedesktop.login1.set-user-linger", sh("loginctl enable-linger ubuntu"))
+        self.assertEqual(Shell("root")("loginctl kill-user ubuntu"), "")
+        self.assertEqual(sh("loginctl frobnicate"), "Unknown command verb frobnicate.")
+
+    def test_out_of_scope_stay_not_found(self):
+        sh = Shell()
+        self.assertIn("command not found", sh("networkctl"))
+        self.assertIn("command not found", sh("snap list"))
+        self.assertNotIn("command not found", sh("loginctl user-status"))   # unmodelled: empty
+
+
 class Disks(unittest.TestCase):
     def test_swap_and_blocks(self):
         sh = Shell()

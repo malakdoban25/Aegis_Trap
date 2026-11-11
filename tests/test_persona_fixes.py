@@ -60,7 +60,7 @@ class Processes(unittest.TestCase):
     def test_ps_sort(self):
         sh = Shell()
         rows = sh("ps -eo pid,rss --sort=-rss").split("\n")[1:4]
-        self.assertEqual([r.split()[0] for r in rows], ["401", "1", "501"])
+        self.assertEqual([r.split()[0] for r in rows], ["457", "1166", "1151"])  # snapd, ssm worker, ssm agent (2026-11-11)
         self.assertTrue(sh("ps aux --sort=bogus").startswith("error: unknown sort specifier"))
 
 

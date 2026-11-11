@@ -1532,6 +1532,12 @@ def _fmt_last_root():
 
 # ── Process and resource command formatters ──
 
+# Command lines shared by ps, _PROCS and _UNITS. [verify] dbus flags are the stock
+# 22.04 unit's ExecStart; snap revision 12322 matches the loop mount.
+_DBUS_CMD = ("@dbus-daemon --system --address=systemd: --nofork --nopidfile "
+             "--systemd-activation --syslog-only")
+_SSM_DIR = "/snap/amazon-ssm-agent/12322"
+
 def _fmt_ps_aux(username):
     """Realistic ps aux for minimal AWS Ubuntu."""
     boot_eet = FAKE_BOOT_TIME.astimezone(_TZ_EET)
@@ -1553,10 +1559,17 @@ def _fmt_ps_aux(username):
         f"syslog       384  0.0  0.3 222400  5868 ?        Ssl  {boot_str}   0:03 /usr/sbin/rsyslogd -n -iNONE\n"
         f"root         388  0.0  0.0   5600  1720 tty1     Ss+  {boot_str}   0:00 /sbin/agetty -o -p -- \\u --noclear tty1 linux\n"
         f"systemd+     401  0.0  0.3  25528 12340 ?        Ss   {boot_str}   0:02 /lib/systemd/systemd-resolved\n"
+        # dbus/snapd/logind/ssm-agent (Malak, 2026-11-11; PERSONA_ISSUES 15). PIDs 453 and 1151 come
+        # from the persona's syslog; 457/460/1166 chosen. [verify] VSZ/RSS/TIME (not captured)
+        f"message+     453  0.0  0.2   8708  4948 ?        Ss   {boot_str}   0:02 {_DBUS_CMD}\n"
+        f"root         457  0.0  1.4 1393380 28420 ?       Ssl  {boot_str}   0:21 /usr/lib/snapd/snapd\n"
+        f"root         460  0.0  0.3  15408  7480 ?        Ss   {boot_str}   0:01 /lib/systemd/systemd-logind\n"
         f"root         501  0.0  0.2  16796  9460 ?        Ss   {login_str}   0:00 sshd: {username} [priv]\n"
         f"{username:<8s}     538  0.0  0.1  17048  6384 ?        S    {login_str}   0:00 sshd: {username}@pts/0\n"
         f"{username:<8s}     539  0.0  0.1   8392  5248 pts/0    Ss   {login_str}   0:00 -bash\n"
-        f"{username:<8s}     612  0.0  0.0  10072  3312 pts/0    R+   {login_str}   0:00 ps aux"
+        f"{username:<8s}     612  0.0  0.0  10072  3312 pts/0    R+   {login_str}   0:00 ps aux\n"
+        f"root        1151  0.0  1.0 1245796 19804 ?       Ssl  {boot_str}   1:05 {_SSM_DIR}/amazon-ssm-agent\n"
+        f"root        1166  0.0  1.1 1259884 22508 ?       Sl   {boot_str}   2:30 {_SSM_DIR}/ssm-agent-worker"
     )
 
 
@@ -1581,10 +1594,15 @@ def _fmt_ps_ef(username):
         f"syslog       384       1  0 {boot_str} ?        00:00:03 /usr/sbin/rsyslogd -n -iNONE\n"
         f"root         388       1  0 {boot_str} tty1     00:00:00 /sbin/agetty -o -p -- \\u --noclear tty1 linux\n"
         f"systemd+     401       1  0 {boot_str} ?        00:00:02 /lib/systemd/systemd-resolved\n"
+        f"message+     453       1  0 {boot_str} ?        00:00:02 {_DBUS_CMD}\n"
+        f"root         457       1  0 {boot_str} ?        00:00:21 /usr/lib/snapd/snapd\n"
+        f"root         460       1  0 {boot_str} ?        00:00:01 /lib/systemd/systemd-logind\n"
         f"root         501     376  0 {login_str} ?        00:00:00 sshd: {username} [priv]\n"
         f"{username:<8s}     538     501  0 {login_str} ?        00:00:00 sshd: {username}@pts/0\n"
         f"{username:<8s}     539     538  0 {login_str} pts/0    00:00:00 -bash\n"
-        f"{username:<8s}     613     539  0 {login_str} pts/0    00:00:00 ps -ef"
+        f"{username:<8s}     613     539  0 {login_str} pts/0    00:00:00 ps -ef\n"
+        f"root        1151       1  0 {boot_str} ?        00:01:05 {_SSM_DIR}/amazon-ssm-agent\n"
+        f"root        1166    1151  0 {boot_str} ?        00:02:30 {_SSM_DIR}/ssm-agent-worker"
     )
 
 
@@ -1620,22 +1638,65 @@ def _fmt_ps_forest(username):
         f"root         382  0.0  0.0   6816  3020 ?        Ss   {boot_str}   0:01  \\_ /usr/sbin/cron -f -P\n"
         f"syslog       384  0.0  0.3 222400  5868 ?        Ssl  {boot_str}   0:03  \\_ /usr/sbin/rsyslogd -n -iNONE\n"
         f"root         388  0.0  0.0   5600  1720 tty1     Ss+  {boot_str}   0:00  \\_ /sbin/agetty -o -p -- \\u --noclear tty1 linux\n"
-        f"systemd+     401  0.0  0.3  25528 12340 ?        Ss   {boot_str}   0:02  \\_ /lib/systemd/systemd-resolved"
+        f"systemd+     401  0.0  0.3  25528 12340 ?        Ss   {boot_str}   0:02  \\_ /lib/systemd/systemd-resolved\n"
+        f"message+     453  0.0  0.2   8708  4948 ?        Ss   {boot_str}   0:02  \\_ {_DBUS_CMD}\n"
+        f"root         457  0.0  1.4 1393380 28420 ?       Ssl  {boot_str}   0:21  \\_ /usr/lib/snapd/snapd\n"
+        f"root         460  0.0  0.3  15408  7480 ?        Ss   {boot_str}   0:01  \\_ /lib/systemd/systemd-logind\n"
+        f"root        1151  0.0  1.0 1245796 19804 ?       Ssl  {boot_str}   1:05  \\_ {_SSM_DIR}/amazon-ssm-agent\n"
+        f"root        1166  0.0  1.1 1259884 22508 ?       Sl   {boot_str}   2:30      \\_ {_SSM_DIR}/ssm-agent-worker"
     )
 
 
-def _fmt_pstree():
-    """Simplified pstree output."""
-    return (
-        "systemd-+-agetty\n"
-        "        |-chronyd---chronyd\n"
-        "        |-cron\n"
-        "        |-rsyslogd---3*[{rsyslogd}]\n"
-        "        |-sshd---sshd---sshd---bash---pstree\n"
-        "        |-systemd-journal\n"
-        "        |-systemd-resolve\n"
-        "        `-systemd-udevd"
-    )
+# pstree: children of systemd in pstree's name order. (name, pid, user, children, threads)
+# "{u}" is the login user. Thread counts are [verify] (not captured), except rsyslogd's 3.
+_PSTREE = [
+    ("agetty", 388, "root", [], 0),
+    ("amazon-ssm-agen", 1151, "root", [("ssm-agent-worke", 1166, "root", [], 8)], 7),
+    ("chronyd", 234, "_chrony", [("chronyd", 235, "_chrony", [], 0)], 0),
+    ("cron", 382, "root", [], 0),
+    ("dbus-daemon", 453, "messagebus", [], 0),
+    ("rsyslogd", 384, "syslog", [], 3),
+    ("snapd", 457, "root", [], 8),
+    ("sshd", 376, "root", [("sshd", 501, "root", [("sshd", 538, "{u}", [
+        ("bash", 539, "{u}", [("pstree", 640, "{u}", [], 0)], 0)], 0)], 0)], 0),
+    ("systemd-journal", 102, "root", [], 0),
+    ("systemd-logind", 460, "root", [], 0),
+    ("systemd-resolve", 401, "systemd-resolve", [], 0),
+    ("systemd-udevd", 131, "root", [], 0),
+]
+
+
+def _fmt_pstree(username="ubuntu", flags=""):
+    """pstree (compact form) with -p (PIDs) and -u (user changes). Threads stay
+    compacted as N*[{name}] also with -p (PERSONA_ISSUES 14.6)."""
+    def label(name, pid, user, parent_user):
+        extra = [str(pid)] if "p" in flags else []
+        if "u" in flags and user != parent_user:
+            extra.append(user)
+        return name + (f"({','.join(extra)})" if extra else "")
+
+    def render(name, pid, user, kids, threads, parent_user):
+        user = user.format(u=username)
+        head = label(name, pid, user, parent_user)
+        parts = [render(*k, user) for k in kids]
+        if threads:
+            parts.append([f"{threads}*[{{{name}}}]"])
+        if not parts:
+            return [head]
+        if len(parts) == 1:
+            sub = parts[0]
+            pad = " " * (len(head) + 3)
+            return [head + "---" + sub[0]] + [pad + ln for ln in sub[1:]]
+        out, pad = [], " " * len(head)
+        for i, sub in enumerate(parts):
+            first, last = i == 0, i == len(parts) - 1
+            lead = "-+-" if first else (" `-" if last else " |-")
+            cont = "   " if last else " | "
+            out.append((head if first else pad) + lead + sub[0])
+            out += [pad + cont + ln for ln in sub[1:]]
+        return out
+
+    return "\n".join(render("systemd", 1, "root", _PSTREE, 0, "root"))
 
 
 # ===== Process tools: pgrep / pidof / pkill / kill =====
@@ -1655,11 +1716,19 @@ _PROCS = [
     (384, "syslog", "rsyslogd", "/usr/sbin/rsyslogd -n -iNONE"),
     (388, "root", "agetty", "/sbin/agetty -o -p -- \\u --noclear tty1 linux"),
     (401, "systemd-resolve", "systemd-resolve", "/lib/systemd/systemd-resolved"),
+    (453, "messagebus", "dbus-daemon", _DBUS_CMD),
+    (457, "root", "snapd", "/usr/lib/snapd/snapd"),
+    (460, "root", "systemd-logind", "/lib/systemd/systemd-logind"),
     (501, "root", "sshd", "sshd: {u} [priv]"),
     (538, "{u}", "sshd", "sshd: {u}@pts/0"),
     (539, "{u}", "bash", "-bash"),
+    (1151, "root", "amazon-ssm-agen", _SSM_DIR + "/amazon-ssm-agent"),
+    (1166, "root", "ssm-agent-worke", _SSM_DIR + "/ssm-agent-worker"),  # [verify] worker child
 ]
 _SESSION_SSHD_PID, _SESSION_SHELL_PID = 538, 539
+# Login banner "Processes:" (PERSONA_ISSUES 12.13): the persona's processes, so it
+# matches ps/top (top adds itself). [derived]
+BANNER_PROCESSES = len(_PROCS)
 # Killing the attacker's own sshd or shell ends the SSH session.
 EXIT_SENTINEL = "\x00__EXIT__\x00"
 
@@ -2594,7 +2663,7 @@ def _fmt_service_status_all():
     return (
         " [ + ]  chrony\n"
         " [ + ]  cron\n"
-        " [ - ]  dbus\n"
+        " [ + ]  dbus\n"
         " [ - ]  keyboard-setup.sh\n"
         " [ - ]  kmod\n"
         " [ - ]  procps\n"
@@ -2677,8 +2746,27 @@ _UNITS = {
     "getty@tty1.service": ("Getty on tty1", "/lib/systemd/system/getty@.service", "enabled", 388,
                            "agetty", "/sbin/agetty -o -p -- \\u --noclear tty1 linux",
                            1, "212.0K", "3ms", "man:agetty(8)"),
+    # Added 2026-11-11 (Malak; PERSONA_ISSUES 15). Descriptions/paths are the stock units;
+    # tasks, memory and CPU are [verify] (not captured). Tasks = processes + pstree threads.
+    "dbus.service": ("D-Bus System Message Bus", "/lib/systemd/system/dbus.service", "static",
+                     453, "dbus-daemon", _DBUS_CMD, 1, "2.1M", "1.012s", "man:dbus-daemon(1)"),
+    "snapd.service": ("Snap Daemon", "/lib/systemd/system/snapd.service", "enabled",
+                      457, "snapd", "/usr/lib/snapd/snapd", 9, "41.6M", "21.894s", ""),
+    "systemd-logind.service": ("User Login Management", "/lib/systemd/system/systemd-logind.service",
+                               "static", 460, "systemd-logind", "/lib/systemd/systemd-logind",
+                               1, "1.8M", "1.317s",
+                               "man:sd-login(3) man:systemd-logind.service(8) man:logind.conf(5) "
+                               "man:org.freedesktop.login1(5)"),
+    "snap.amazon-ssm-agent.amazon-ssm-agent.service": (
+        "Service for snap application amazon-ssm-agent.amazon-ssm-agent",
+        "/etc/systemd/system/snap.amazon-ssm-agent.amazon-ssm-agent.service", "enabled",
+        1151, "amazon-ssm-agen", _SSM_DIR + "/amazon-ssm-agent", 17, "39.4M", "3min 35.208s", ""),
 }
 _UNIT_ALIASES = {"sshd.service": "ssh.service"}
+# Other processes in a unit's cgroup (shown under CGroup in `systemctl status`).
+_UNIT_CHILDREN = {"chrony.service": [235], "snap.amazon-ssm-agent.amazon-ssm-agent.service": [1166]}
+# Socket activation line (systemd 249 prints "TriggeredBy:").  [verify]
+_UNIT_TRIGGERS = {"dbus.service": "dbus.socket", "snapd.service": "snapd.socket"}
 
 # Verbs that change state need root; polkit asks for the admin's password
 # on the terminal and refuses it. (action id, message)  [verify]
@@ -2696,7 +2784,11 @@ PASSWORD_SENTINEL = "\x00__PASSWORD__\x00"
 
 
 def _unit_name(arg: str) -> str:
-    name = arg if "." in arg else arg + ".service"
+    # systemctl adds ".service" unless the name ends in a unit type
+    # (snap.amazon-ssm-agent.amazon-ssm-agent has dots but no type).
+    types = ("service", "socket", "target", "timer", "mount", "automount", "swap", "path",
+             "slice", "scope", "device")
+    name = arg if arg.rsplit(".", 1)[-1] in types and "." in arg else arg + ".service"
     return _UNIT_ALIASES.get(name, name)
 
 
@@ -2721,17 +2813,23 @@ def _fmt_unit_status(name: str) -> str:
     desc, path, enabled, pid, proc, cmd, tasks, mem, cpu, docs = _UNITS[name]
     boot_str = FAKE_BOOT_TIME.astimezone(_TZ_EET).strftime("%a %Y-%m-%d %H:%M:%S %Z")
     preset = "" if enabled == "static" else "; vendor preset: enabled"
+    args = {p: a for p, _u, _c, a in _PROCS}
+    members = [pid] + _UNIT_CHILDREN.get(name, [])
+    cgroup = "\n".join(f"             {'`-' if i == len(members) - 1 else '|-'}{p} {args[p]}"
+                       for i, p in enumerate(members))
+    trigger = f"TriggeredBy: * {_UNIT_TRIGGERS[name]}\n" if name in _UNIT_TRIGGERS else ""
     return (
         f"* {name} - {desc}\n"
         f"     Loaded: loaded ({path}; {enabled}{preset})\n"
         f"     Active: active (running) since {boot_str}; {_fmt_uptime_since_short()} ago\n"
-        f"       Docs: {docs}\n"
+        f"{trigger}"
+        + (f"       Docs: {docs}\n" if docs else "") +
         f"   Main PID: {pid} ({proc})\n"
         f"      Tasks: {tasks} (limit: 2337)\n"
         f"     Memory: {mem}\n"
         f"        CPU: {cpu}\n"
         f"     CGroup: /system.slice/{name}\n"
-        f"             `-{pid} {cmd}"
+        f"{cgroup}"
     )
 
 
@@ -2883,7 +2981,7 @@ _JOURNALCTL_FALLBACK = (
     "Feb 28 16:43:01 ip-172-31-37-204 CRON[1583]: (root) CMD (   cd / && run-parts --report /etc/cron.hourly)\n"
     "Feb 28 16:59:42 ip-172-31-37-204 sshd[501]: Accepted password for ubuntu from 10.0.0.5 port 54312 ssh2\n"
     "Feb 28 16:59:42 ip-172-31-37-204 sshd[501]: pam_unix(sshd:session): session opened for user ubuntu(uid=1000) by (uid=0)\n"
-    "Feb 28 16:59:42 ip-172-31-37-204 systemd-logind[234]: New session 14 of user ubuntu."
+    "Feb 28 16:59:42 ip-172-31-37-204 systemd-logind[460]: New session 2 of user ubuntu."
 )
 
 
@@ -2942,7 +3040,7 @@ def _fmt_journalctl(username, client_ip):
         login_t = now_eet - timedelta(seconds=30)
         lines.append(f"{login_t.strftime('%b %d %H:%M:%S')} ip-172-31-37-204 sshd[501]: Accepted password for {username} from {client_ip} port 54312 ssh2")
         lines.append(f"{login_t.strftime('%b %d %H:%M:%S')} ip-172-31-37-204 sshd[501]: pam_unix(sshd:session): session opened for user {username}(uid=1000) by (uid=0)")
-        lines.append(f"{login_t.strftime('%b %d %H:%M:%S')} ip-172-31-37-204 systemd-logind[234]: New session 14 of user {username}.")
+        lines.append(f"{login_t.strftime('%b %d %H:%M:%S')} ip-172-31-37-204 systemd-logind[460]: New session 2 of user {username}.")
         # Trim to last 20
         return "\n".join(lines[-20:])
     except Exception as e:
@@ -3238,7 +3336,7 @@ _DYNAMIC_DISPATCH = {
     "ps -ef":           lambda s, u, c, p: _fmt_ps_ef(u),
     "ps":               lambda s, u, c, p: _fmt_ps_short(u),
     "ps aux --forest":  lambda s, u, c, p: _fmt_ps_forest(u),
-    "pstree":           lambda s, u, c, p: _fmt_pstree(),
+    "pstree":           lambda s, u, c, p: _fmt_pstree(u),
     # Disk and memory
     "df -h":    lambda s, u, c, p: _fmt_df_h(),
     "df -H":    lambda s, u, c, p: _fmt_df_H(),
@@ -4081,7 +4179,7 @@ _FALLBACK_BINARIES = frozenset({
 _FALLBACK_BINARIES = _FALLBACK_BINARIES | frozenset({
     "ldd", "update-alternatives", "systemd-analyze", "resolvectl", "systemd-resolve",
     "cloud-init", "mpstat", "getconf", "locale", "hexdump", "hd", "diff", "b2sum",
-    "vmstat", "fuser", "renice", "lsof",
+    "vmstat", "fuser", "renice", "lsof", "loginctl",
 })
 
 

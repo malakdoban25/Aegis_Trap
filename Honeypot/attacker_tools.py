@@ -833,7 +833,7 @@ def killall(argv, ctx, stdin):
     for pid, owner, comm, cmdline in procs():
         if cmdline.startswith("["):
             continue
-        prog = cmdline.split()[0].lstrip("-").rsplit("/", 1)[-1].rstrip(":")
+        prog = cmdline.split()[0].lstrip("-@").rsplit("/", 1)[-1].rstrip(":")
         table.append((pid, owner, comm, prog))
     for job in getattr(ctx.vfs, "jobs", []):
         if job["state"] in ("Running", "Stopped"):

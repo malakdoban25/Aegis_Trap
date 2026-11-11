@@ -125,6 +125,109 @@ def localectl(argv, ctx, stdin):
     return R(err=f"Unknown command verb {verb}.", status=1)
 
 
+# ── loginctl (systemd-logind, pid 460) ───────────────────────────────────
+# One session: the attacker's own, id 2 (XDG_SESSION_ID, /proc/self/cgroup,
+# auth.log "New session 2"), leader = sshd [priv] 501, tty pts/0, no seat.
+SESSION_ID = "2"
+_SESSION_LEADER = 501
+
+# verb: (polkit action, message, failure)  [verify] texts not captured
+_LOGINCTL_POLKIT = {
+    "manage": ("org.freedesktop.login1.manage",
+               "Authentication is required to manage active sessions, users, and seats."),
+    "linger": ("org.freedesktop.login1.set-user-linger",
+               "Authentication is required to run programs as a non-logged-in user."),
+    "lock": ("org.freedesktop.login1.lock-sessions",
+             "Authentication is required to lock or unlock active sessions."),
+}
+_LOGINCTL_CHANGES = {
+    "terminate-session": ("manage", "Could not terminate session: Access denied"),
+    "kill-session": ("manage", "Could not kill session: Access denied"),
+    "terminate-user": ("manage", "Could not terminate user: Access denied"),
+    "kill-user": ("manage", "Could not kill user: Access denied"),
+    "terminate-seat": ("manage", "Could not terminate seat: Access denied"),
+    "activate": ("manage", "Could not activate session: Access denied"),
+    "attach": ("manage", "Could not attach device: Access denied"),
+    "flush-devices": ("manage", "Could not flush devices: Access denied"),
+    "enable-linger": ("linger", "Could not enable linger: Access denied"),
+    "disable-linger": ("linger", "Could not disable linger: Access denied"),
+    "lock-session": ("lock", "Could not lock session: Access denied"),
+    "unlock-session": ("lock", "Could not unlock session: Access denied"),
+    "lock-sessions": ("lock", "Could not lock sessions: Access denied"),
+    "unlock-sessions": ("lock", "Could not unlock sessions: Access denied"),
+}
+
+
+def _session_start() -> datetime:
+    """Login time: 30 s before now, like the persona's auth.log. [derived]"""
+    return persona_clock.now() - timedelta(seconds=30)
+
+
+@handler("loginctl")
+def loginctl(argv, ctx, stdin):
+    opts, args, wanted = [], [], []
+    it = iter(argv[1:])
+    for a in it:
+        if a in ("-p", "--property"):
+            wanted.append(next(it, ""))
+        elif a.startswith("--property="):
+            wanted.append(a.split("=", 1)[1])
+        elif a.startswith("-p") and len(a) > 2:
+            wanted.append(a[2:])
+        elif a.startswith("-"):
+            opts.append(a)
+        else:
+            args.append(a)
+    legend = "--no-legend" not in opts
+    verb = args[0] if args else "list-sessions"
+    uid = ctx.run("id -u").strip() or "1000"
+    user = ctx.username
+    if verb == "list-sessions":
+        w = max(len("USER"), len(user))
+        row = f"{SESSION_ID:>7} {uid:>4} {user:<{w}}      pts/0"
+        head = f"SESSION  UID {'USER':<{w}} SEAT TTY"
+        return R(out="\n".join([head, row, "", "1 sessions listed."] if legend else [row]))  # [verify]
+    if verb == "list-users":
+        w = max(len("USER"), len(user))
+        row = f"{uid:>4} {user}"
+        return R(out="\n".join([f" UID {'USER':<{w}}".rstrip(), row, "", "1 users listed."]
+                               if legend else [row]))  # [verify]
+    if verb == "show-session":
+        ids = args[1:]
+        if not ids:
+            return None   # manager properties: not modelled
+        for sid in ids:
+            if sid != SESSION_ID:
+                return R(err=f"Failed to get session path: No session '{sid}' known", status=1)  # [verify]
+        start = _session_start()
+        mono = int((start - _boot_local()).total_seconds() * 1_000_000)
+        props = [
+            f"Id={SESSION_ID}", f"User={uid}", f"Name={user}",
+            f"Timestamp={start.strftime('%a %Y-%m-%d %H:%M:%S %Z')}", f"TimestampMonotonic={mono}",
+            "VTNr=0", "TTY=pts/0", "Remote=yes", f"RemoteHost={ctx.client_ip}", "Service=sshd",
+            f"Scope=session-{SESSION_ID}.scope", f"Leader={_SESSION_LEADER}", f"Audit={SESSION_ID}",
+            "Type=tty", "Class=user", "Active=yes", "State=active", "IdleHint=no",
+            "IdleSinceHint=0", "IdleSinceHintMonotonic=0", "LockedHint=no",
+        ]   # [verify] systemd 249 property set and order
+        if wanted:
+            keys = {k for w_ in wanted for k in w_.split(",")}
+            props = [p for p in props if p.split("=", 1)[0] in keys]
+        if "--value" in opts:
+            props = [p.split("=", 1)[1] for p in props]
+        return R(out="\n".join(props))
+    if verb in _LOGINCTL_CHANGES:
+        if ctx.is_root:
+            return R()
+        kind, failure = _LOGINCTL_CHANGES[verb]
+        action, message = _LOGINCTL_POLKIT[kind]
+        return R(out=_polkit(action, message, failure), status=1)   # [verify]
+    if verb in ("user-status", "session-status", "seat-status", "show-user", "show-seat",
+                "list-seats"):
+        # user@1000.service (systemd --user, sd-pam) is not in the process views: not modelled
+        return None
+    return R(err=f"Unknown command verb {verb}.", status=1)
+
+
 # ── resolvectl / systemd-resolve ─────────────────────────────────────────
 
 def _resolve_status() -> str:

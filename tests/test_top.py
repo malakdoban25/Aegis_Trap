@@ -28,14 +28,15 @@ class Top(Base):
         lines = self.run_cmd("top -bn1").split("\n")
         self.assertTrue(lines[0].startswith("top - "))
         self.assertIn("load average: 0.00, 0.01, 0.05", lines[0])
-        self.assertEqual(lines[1], "Tasks:  17 total,   1 running,  16 sleeping,   0 stopped,   0 zombie")
+        self.assertEqual(lines[1], "Tasks:  22 total,   1 running,  21 sleeping,   0 stopped,   0 zombie")
         self.assertEqual(lines[3], "MiB Mem :   1910.5 total,    892.6 free,    210.3 used,    807.7 buff/cache")
         self.assertEqual(lines[4], "MiB Swap:      0.0 total,      0.0 free,      0.0 used.   1526.2 avail Mem ")
         self.assertEqual(lines[6], HEADER)
-        ps_pids = [ln.split()[1] for ln in self.run_cmd("ps aux").split("\n")[1:-1]]
-        top_pids = [ln.split()[0] for ln in lines[7:-1]]
-        self.assertEqual(top_pids, ps_pids)  # same processes as ps, minus ps itself
-        self.assertTrue(lines[-1].rstrip().endswith(" top"))
+        # same processes as ps, in PID order; top takes the PID ps gives itself (612)
+        ps_pids = [ln.split()[1] for ln in self.run_cmd("ps aux").split("\n")[1:]]
+        top_pids = [ln.split()[0] for ln in lines[7:]]
+        self.assertEqual(top_pids, ps_pids)
+        self.assertTrue(next(ln for ln in lines[7:] if ln.split()[0] == "612").rstrip().endswith(" top"))
 
     def test_columns_line_up_with_header(self):
         for ln in self.run_cmd("top -bn1").split("\n")[7:]:

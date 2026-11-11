@@ -1,6 +1,6 @@
 # Aegis-Trap Roadmap
 
-Status snapshot: 2026-10-24 (Phases 1–3 updated 2026-10-27; Phase 3 and 5.4 updated 2026-11-11). Hard deadline: discussion Jan/Feb 2027 (~13 weeks).
+Status snapshot: 2026-10-24 (Phases 1–3 updated 2026-10-27; Phase 3 and 5.4 updated 2026-11-11, incl. section 15). Hard deadline: discussion Jan/Feb 2027 (~13 weeks).
 Items marked **[Qn]** wait on a decision (questions at the end). Everything else can start now.
 
 Ordering principle: get a thin **end-to-end slice** working early (honeypot → live events → stub insights → dashboard → report), then deepen each part. The insight model is the biggest schedule risk, so the rest of the pipeline must not wait for it.
@@ -65,8 +65,9 @@ Deepening beyond the dataset (2026-11-10, branch `deterministic-commands`). Goal
 - [x] Section 12 fixes (`2cc8a29`): real symlinks (`ln`), `ps --sort`, rsyslogd in every process view (persona change, Malak's request), `/proc/*/cgroup`, `/tmp` modes, well-formed seeded SSH keys; plus `id USER`, `rm -rf /` failsafe, `nc -e`, `$(…)` errors shown on the terminal (`5ed76f6`).
 - [x] Batch C, coreutils on the VFS (section 13): `Honeypot/core_tools.py` (49 tools: path, line-filter, dump/checksum, diff/cmp, du, file-changing, terminal/locale, process tools, pagers, `sleep`/`timeout`/`watch`); real waiting for `sleep N` in `ssh_server.py`; `<<<` here-strings; `$LANG` = C.UTF-8. Insight dataset 1,297 → 1,345.
 - [x] Batch D, persona/system commands (section 14): `Honeypot/system_tools.py` (hostnamectl, localectl, resolvectl, cloud-init, chronyc, swapon, ldd, ec2metadata, systemd-analyze, update-alternatives, iostat/mpstat, blkid, findmnt, fdisk -l, last reboot, list-timers); chronyd replaces timesyncd in every view (Malak); `/etc/machine-id`; `sudo -n`; IMDSv2 401 page. Insight dataset 1,345 → 1,376.
-- [ ] Open: **decide logind/dbus/networkd/snapd/ssm-agent in `ps`** (14.1, blocks `loginctl`/`networkctl`/`snap`), captured `dpkg -l` (14.2), 12.11–12.13 (`..` mode, `known_hosts`, banner process count), background jobs and screen/tmux sessions missing from `ps` (9.2, 11.3), here-docs and arrays (10.3), `du`/binary sizes (13.1, 13.2).
-- [ ] Verify on a real 22.04 box: `screen`/`tmux` installed (11.1), `umask` 0022 vs 0002 (9.3), `cal`/`hexdump`/`column`/`ethtool` installed (13.4, 14.7), the `[verify]` texts in sections 9–14.
+- [x] System daemons + `loginctl` (section 15, 2026-11-11): dbus 453, snapd 457, systemd-logind 460, amazon-ssm-agent 1151 (+ ssm-agent-worker 1166, [verify]) in every process view, unit table and `service --status-all`; `pstree` from one tree table (`-p`/`-u` fixed); `ps` in PID order; banner process count from `_PROCS`; `loginctl` (list-sessions, list-users, show-session, polkit for changes). Insight dataset 1,376 → 1,381.
+- [ ] Open: systemd-networkd + `networkctl` (15.2), `snap list` needs a capture (15.3), `systemd --user` for `loginctl user-status` (15.4), captured `dpkg -l` (14.2), 12.11–12.12 (`..` mode, `known_hosts`), background jobs and screen/tmux sessions missing from `ps` (9.2, 11.3), here-docs and arrays (10.3), `du`/binary sizes (13.1, 13.2).
+- [ ] Verify on a real 22.04 box: `screen`/`tmux` installed (11.1), `umask` 0022 vs 0002 (9.3), `cal`/`hexdump`/`column`/`ethtool` installed (13.4, 14.7), the `[verify]` texts in sections 9–15.
 
 Method:
 1. Group inputs by base command; rank by frequency × attacker value (download, recon, persistence, privilege-escalation commands first).

@@ -619,7 +619,8 @@ def _ps_rows(ctx, cmd):
     return rows
 
 
-_COMM = {"/sbin/init": "systemd"}  # kernel name of PID 1 (matches _PROCS in state_manager)
+# kernel names that differ from argv[0] (match _PROCS in state_manager)
+_COMM = {"/sbin/init": "systemd", "@dbus-daemon": "dbus-daemon"}
 
 
 def _comm(cmd):
@@ -644,7 +645,8 @@ _PS_FIELDS = {
 
 def _ps_value(d, f):
     return {"pid": d["pid"], "ppid": d["ppid"], "user": d["user"],
-            "uid": {"root": "0", "systemd+": "101", "syslog": "104"}.get(d["user"], "1000"),
+            "uid": {"root": "0", "systemd+": "101", "message+": "102", "syslog": "104",
+                    "_chrony": "109"}.get(d["user"], "1000"),
             "comm": _comm(d["cmd"]), "cmd": d["cmd"], "args": d["cmd"], "command": d["cmd"],
             "%cpu": d["cpu"], "pcpu": d["cpu"], "%mem": d["mem"], "pmem": d["mem"], "tty": d["tty"],
             "stat": d["stat"], "rss": d["rss"], "vsz": d["vsz"], "start": d["start"],
@@ -800,23 +802,10 @@ def ps(argv, ctx, stdin):
 
 @handler("pstree")
 def pstree(argv, ctx, stdin):
-    flags = "".join(a[1:] for a in argv[1:] if a.startswith("-"))
-    text = ctx.run("pstree")
-    if "u" in flags:
-        text = (text.replace("chronyd---chronyd\n", "chronyd(_chrony)---chronyd\n")
-                .replace("systemd-resolve\n", "systemd-resolve(systemd-resolve)\n")
-                .replace("sshd---sshd---sshd---bash", f"sshd---sshd---sshd({ctx.username})---bash"))  # [derived]
-    if "p" in flags:
-        pids = {"systemd": 1, "agetty": 388, "cron": 382, "systemd-journal": 102, "systemd-resolve": 401,
-                "systemd-udevd": 131}
-        text = re.sub(r"(?<=[-+`|])([a-z][\w-]*)", lambda m: f"{m.group(1)}({pids[m.group(1)]})"
-                      if m.group(1) in pids else m.group(1), text)
-        text = text.replace("chronyd---chronyd", "chronyd(234)---chronyd(235)")
-        text = text.replace("systemd-+", "systemd(1)-+", 1)
-        text = re.sub(r"(?m)^ {8}(?=[|`])", " " * 11, text)   # children line up under "systemd(1)-+"
-        text = text.replace("sshd---sshd---sshd", "sshd(376)---sshd(501)---sshd(538)") \
-                   .replace("---bash", "---bash(539)").replace("---pstree", "---pstree(640)")
-    return R(out=text)
+    import state_manager as sm  # late import: state_manager imports this module
+    flags = "".join(a[1:] for a in argv[1:] if a.startswith("-") and not a.startswith("--"))
+    # -p: PIDs, -u: user where it changes (pstree(1) shows "name(pid,user)") [derived]
+    return R(out=sm._fmt_pstree(ctx.username, "".join(c for c in flags if c in "pu")))
 
 
 @handler("dmesg")

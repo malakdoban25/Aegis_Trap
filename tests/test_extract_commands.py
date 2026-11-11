@@ -54,7 +54,8 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(self.reply("ltrace -p 1"), "fallback_empty")
         self.assertEqual(self.reply("stty raw -echo; fg"), "fixed_error")
         self.assertEqual(self.reply("ldd /bin/ls"), "handled")         # system_tools (Batch D)
-        self.assertEqual(self.reply("loginctl"), "not_found")
+        self.assertEqual(self.reply("loginctl"), "handled")          # 2026-11-11
+        self.assertEqual(self.reply("networkctl"), "not_found")
         # handled, but the reply is a known persona gap (PERSONA_ISSUES 13.1, 13.2)
         self.assertEqual(self.reply("du -sh /usr"), "persona_gap")
         self.assertEqual(self.reply("strings /bin/bash"), "persona_gap")

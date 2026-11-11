@@ -202,3 +202,10 @@ swapon --show
 ldd /bin/bash
 last reboot
 hostnamectl set-hostname srv01
+
+# --- added 2026-11-11 with the system daemons + loginctl (PERSONA_ISSUES 15); each reply reviewed ---
+loginctl list-sessions
+loginctl list-users
+loginctl show-session $XDG_SESSION_ID -p Remote -p RemoteHost
+loginctl enable-linger $(whoami)
+systemctl stop snap.amazon-ssm-agent.amazon-ssm-agent

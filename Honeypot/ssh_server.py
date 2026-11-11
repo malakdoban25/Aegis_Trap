@@ -6,7 +6,7 @@ import persona_clock
 import sftp_server
 from bedrock_analyzer import generate_report
 from state_manager import (create_session_vfs, get_response, answer_prompt, PASSWORD_SENTINEL,
-                           sudo_non_interactive,
+                           sudo_non_interactive, BANNER_PROCESSES,
                            EXIT_SENTINEL, LINE_SENTINEL)
 from compound import needs_more_input
 import time_tools
@@ -600,7 +600,7 @@ class SSHServerHandler(paramiko.ServerInterface):
             f" System information as of {now_str}\r\n"
             "\r\n"
             f"  {'System load:':<14}{'0.0':<19}{'Temperature:':<26}-273.1 C\r\n"
-            f"  {'Usage of /:':<14}{'11% of 19.20GB':<19}{'Processes:':<26}14\r\n"
+            f"  {'Usage of /:':<14}{'11% of 19.20GB':<19}{'Processes:':<26}{BANNER_PROCESSES}\r\n"
             f"  {'Memory usage:':<14}{'11%':<19}{'Users logged in:':<26}0\r\n"
             f"  {'Swap usage:':<14}{'0%':<19}{'IPv4 address for ens5:':<26}172.31.37.204\r\n"
             "\r\n"
