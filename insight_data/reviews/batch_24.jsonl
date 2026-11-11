@@ -42,9 +42,9 @@
 {"id": "cmd-cba8d435c2", "review": "ok"}
 {"id": "cmd-3b3b3b673a", "review": "ok"}
 {"id": "cmd-b50a6f34e7", "review": "ok"}
-{"id": "cmd-2eac9e47e4", "review": "ok"}
-{"id": "cmd-f5ab2f2b60", "review": "ok"}
-{"id": "cmd-f4be778510", "review": "ok"}
+{"id": "cmd-2eac9e47e4", "review": "fixed", "label": {"intent": "Watch traffic sent to local services on the loopback address.", "effect": "As root it prints the packets sent to the loopback address until stopped; otherwise capture permission is denied.", "stage": "discovery", "danger": "medium"}, "note": "Rule 4: no IPs in intent or effect; the loopback address is written out as words, as in the ping entries of batch 18."}
+{"id": "cmd-f5ab2f2b60", "review": "fixed", "label": {"intent": "Watch replies from a local web service on the loopback address.", "effect": "As root it prints the packets from port 80 to the loopback address until stopped; otherwise capture permission is denied.", "stage": "discovery", "danger": "medium"}, "note": "Rule 4: no IPs in intent or effect; the loopback address is written out as words, as in the ping entries of batch 18."}
+{"id": "cmd-f4be778510", "review": "fixed", "label": {"intent": "Watch traffic of local services on the loopback address.", "effect": "As root it prints the packets to or from the loopback address until stopped; otherwise capture permission is denied.", "stage": "discovery", "danger": "medium"}, "note": "Rule 4: no IPs in intent or effect; the loopback address is written out as words, as in the ping entries of batch 18."}
 {"id": "cmd-3cb10070fe", "review": "ok"}
 {"id": "cmd-7c3d98d2c8", "review": "ok"}
 {"id": "cmd-d949181020", "review": "ok"}

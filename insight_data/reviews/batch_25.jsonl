@@ -7,8 +7,8 @@
 {"id": "cmd-60c21a4d01", "review": "ok"}
 {"id": "cmd-1d8e80456e", "review": "ok"}
 {"id": "cmd-e389cde87d", "review": "ok"}
-{"id": "cmd-a906b395da", "review": "ok"}
-{"id": "cmd-edf03ecfe8", "review": "ok"}
+{"id": "cmd-a906b395da", "review": "fixed", "label": {"intent": "Watch traffic sent by local services on the loopback address.", "effect": "As root it prints the packets from the loopback address until stopped; otherwise capture permission is denied.", "stage": "discovery", "danger": "medium"}, "note": "Rule 4: no IPs in intent or effect; the loopback address is written out as words, as in the ping entries of batch 18."}
+{"id": "cmd-edf03ecfe8", "review": "fixed", "label": {"intent": "Watch requests sent to a local web service on the loopback address.", "effect": "As root it prints the packets from the loopback address to port 80 until stopped; otherwise capture permission is denied.", "stage": "discovery", "danger": "medium"}, "note": "Rule 4: no IPs in intent or effect; the loopback address is written out as words, as in the ping entries of batch 18."}
 {"id": "cmd-3679b93962", "review": "ok"}
 {"id": "cmd-07f5c31c44", "review": "ok"}
 {"id": "cmd-f8ef7cd316", "review": "ok"}
