@@ -97,6 +97,25 @@ class Batches(unittest.TestCase):
         self.assertIn("review cmd-1: a fix needs a schema-valid label and a note", errors)
         self.assertIn("review cmd-2: missing", errors)
 
+    def test_make_appends_after_existing_batches(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {"BATCH_DIR": os.path.join(tmp, "b"), "LABEL_DIR": os.path.join(tmp, "l"),
+                     "COMMANDS": os.path.join(tmp, "c.jsonl"), "LABELED": os.path.join(tmp, "x.jsonl")}
+            with mock.patch.multiple(lb, **paths), mock.patch("builtins.print"):
+                lb._write_jsonl(paths["COMMANDS"], CMDS)
+                os.makedirs(paths["BATCH_DIR"])
+                lb._write_jsonl(os.path.join(paths["BATCH_DIR"], "batch_07.jsonl"),
+                                [{"id": "cmd-1", "command": "c1"}])
+                lb._write_jsonl(paths["LABELED"], [{"id": "cmd-0"}])
+                lb.cmd_make()
+                self.assertEqual(lb._batches_on_disk(), ["batch_07.jsonl", "batch_08.jsonl"])
+                new = lb._read_jsonl(os.path.join(paths["BATCH_DIR"], "batch_08.jsonl"))
+                self.assertEqual([r["id"] for r in new], ["cmd-2", "cmd-4", "cmd-3"])
+                lb.cmd_make()                       # nothing new: no extra file
+                self.assertEqual(len(lb._batches_on_disk()), 2)
+
     def test_bad_enum_rejected(self):
         labels, _ = lb.parse_reply('{"id":"cmd-1","intent":"a.","effect":"b.","stage":"recon","danger":"low"}')
         valid, problems = lb.check_batch([{"id": "cmd-1", "command": "x"}], labels)

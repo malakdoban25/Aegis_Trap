@@ -126,10 +126,11 @@ Batch NN
 
 ## Workflow (PowerShell, from the repo root)
 
-1. Batches are already built (28 files, 1,381 commands, grouped by family). To rebuild after the entries change: move `insight_data/label_batches/` away, then
+1. Batches are already built (29 files, 1,431 commands, grouped by family; batches 01–28 labeled and reviewed 2026-11-11, batch 29 = the rare-tactic fill added 2026-11-13). After new commands are added, this appends new batches after the last one (labeled or already-batched commands are skipped):
    ```powershell
    .venv\Scripts\python.exe tools\label_batches.py make
    ```
+   To rebuild everything from batch_01 instead, move `insight_data/label_batches/` away first.
 2. Open a new claude.ai chat, send Message 1, wait for "Ready".
 3. For each batch: send Message 2 with the batch; copy Claude's whole reply (code block and END line) into a new file `insight_data\labels\batch_NN.jsonl` (same number as the batch; save as UTF-8).
 4. After every few batches run:
@@ -138,11 +139,11 @@ Batch NN
    ```
    Expected: `batch_01.jsonl: 50/50 valid` for each finished batch. A line like `cmd-…: missing` or `fails the schema` means: send that batch again (or just the listed ids) and replace the file.
 5. Start a new chat (and send Message 1 again) every 8 batches or when replies get slow or start to drift (the chat gets long, quality drops).
-6. When all 28 are valid:
+6. When all batches are valid:
    ```powershell
    .venv\Scripts\python.exe tools\label_batches.py merge
    ```
-   Expected: `added 1381; 1381 labeled entries -> ...\insight_data\labeled.jsonl`. Then tell Claude in the coding session to start the review.
+   Expected: `N labeled entries (… ok, … fixed, … pending review) -> ...\insight_data\labeled.jsonl` (1,431 once batch 29 is in; new entries show as pending until reviewed). Then tell Claude in the coding session to start the review.
 
 ## How long
 

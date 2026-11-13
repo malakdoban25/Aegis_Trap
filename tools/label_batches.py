@@ -8,8 +8,10 @@ separate chat (Malak's choice); see insight_data/LABELING_PROMPT.md.
 
 make   Splits insight_data/commands.jsonl into batches of BATCH_SIZE, sorted by
        family so variants of one family sit together (and get consistent labels).
-       Each line: {"id": ..., "command": ...}. Commands already labeled are left out,
-       so `make` can be re-run after the entries change.
+       Each line: {"id": ..., "command": ...}. Commands already labeled or already in a
+       batch file are left out, and new batches are numbered after the last existing
+       one (2026-11-13: batch_29 for the curated fill), so `make` can be re-run after
+       commands are added. To rebuild from batch_01, move label_batches/ away first.
 check  Every reply file must contain exactly the batch's ids, once each, and every
        label must pass backend/insight_schema.validate (same check as inference).
        Reports problems per batch; nothing is written.
@@ -117,12 +119,16 @@ def cmd_make():
     os.makedirs(BATCH_DIR, exist_ok=True)
     os.makedirs(LABEL_DIR, exist_ok=True)
     old = _batches_on_disk()
-    if old:
-        sys.exit(f"{BATCH_DIR} already has {len(old)} batch files; move them away first")
-    batches = make_batches(_read_jsonl(COMMANDS), _labeled_ids())
-    for i, batch in enumerate(batches, 1):
+    batched = {r["id"] for name in old for r in _read_jsonl(os.path.join(BATCH_DIR, name))}
+    batches = make_batches(_read_jsonl(COMMANDS), _labeled_ids() | batched)
+    if not batches:
+        print(f"nothing to add: every command is labeled or in one of {len(old)} batch files")
+        return
+    first = max((int(name[6:-6]) for name in old), default=0) + 1
+    for i, batch in enumerate(batches, first):
         _write_jsonl(os.path.join(BATCH_DIR, f"batch_{i:02d}.jsonl"), batch)
-    print(f"{sum(map(len, batches))} commands in {len(batches)} batches -> {BATCH_DIR}")
+    print(f"{sum(map(len, batches))} commands in {len(batches)} new batches "
+          f"(batch_{first:02d}..batch_{first + len(batches) - 1:02d}) -> {BATCH_DIR}")
 
 
 def _check_all():
