@@ -37,6 +37,13 @@ class FamilyTests(unittest.TestCase):
         self.assertEqual(ec.family('python3 -c "import os; os.setuid(0)"'), "python3")
         self.assertEqual(ec.family("grep -r password /etc 2>/dev/null"), "grep:/etc")
         self.assertEqual(ec.family("kill -9 $(pgrep xmrig)"), "kill:xmrig")
+        # 2026-11-16: segments that reduce to a flag or nothing
+        self.assertEqual(ec.family("sudo -l"), "sudo")
+        self.assertEqual(ec.family("sudo -ln"), "sudo")
+        self.assertEqual(ec.family("env --fake"), "env")
+        self.assertEqual(ec.family("env"), "env")
+        self.assertEqual(ec.family("HISTFILE=/dev/null"), "assign:HISTFILE")
+        self.assertEqual(ec.family("D=$(mktemp -d); cd $D; pwd"), "mktemp+cd+pwd")
 
     def test_stable_ids(self):
         self.assertEqual(ec.command_id("uname  -a"), ec.command_id("uname -a"))

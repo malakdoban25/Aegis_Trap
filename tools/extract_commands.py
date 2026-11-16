@@ -303,12 +303,35 @@ def _base_and_args(segment):
     return os.path.basename(tokens[0]), tokens[1:]
 
 
+def _fallback_tag(segment):
+    """Tag for a segment that reduces to a bare flag or to nothing (2026-11-16:
+    `sudo -l` was tagged "-l", `HISTFILE=/dev/null` "empty", `D=$(mktemp -d)` "-d").
+    Order: command inside $(...), then the wrapper, then the assigned variable."""
+    try:
+        tokens = shlex.split(segment)
+    except ValueError:
+        tokens = segment.split()
+    inner = re.search(r"\$\((\w[\w.-]*)", segment)
+    if inner:
+        return inner.group(1)
+    wrappers = [t for t in tokens if t in _WRAPPERS]
+    if wrappers:
+        return wrappers[0]
+    assign = re.match(r"^(\w+)=", tokens[0]) if tokens else None
+    if assign:
+        return "assign:" + assign.group(1)
+    return ""
+
+
 def family(command):
     """Best-effort family tag: base[:detail] per segment, joined with '+' for chains."""
     parts = []
     for segment in _segments(command.strip()):
         base, args = _base_and_args(segment)
-        if not base:
+        if not base or base.startswith("-"):
+            tag = _fallback_tag(segment)
+            if tag and tag not in parts:
+                parts.append(tag)
             continue
         # quoted strings, URLs and addresses are content, not a family detail
         # (also redirections like 2>/dev/null and $(...) fragments)
