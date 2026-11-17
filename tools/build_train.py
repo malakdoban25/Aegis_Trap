@@ -228,6 +228,11 @@ def print_summary(s):
 
 
 def write_jsonl(path, rows):
+    """Rows are written in a shuffled order (Malak, 2026-11-17): labeled.jsonl is
+    sorted by command, so neighbouring rows would all be one family. The shuffle
+    uses SEED, so every build writes the same order."""
+    rows = list(rows)
+    random.Random(SEED).shuffle(rows)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")

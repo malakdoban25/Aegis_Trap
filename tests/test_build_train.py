@@ -106,6 +106,21 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(bt.split(self.rows), self.test_fams)
 
 
+class ShuffleTests(unittest.TestCase):
+    def test_written_order_is_shuffled_and_repeatable(self):
+        import tempfile
+        rows = [{"n": i} for i in range(200)]
+        with tempfile.TemporaryDirectory() as d:
+            orders = []
+            for name in ("a.jsonl", "b.jsonl"):
+                path = os.path.join(d, name)
+                bt.write_jsonl(path, rows)
+                orders.append([json.loads(l)["n"] for l in open(path, encoding="utf-8")])
+        self.assertEqual(orders[0], orders[1])                 # same seed, same order
+        self.assertEqual(sorted(orders[0]), list(range(200)))  # nothing lost or doubled
+        self.assertNotEqual(orders[0], list(range(200)))       # actually shuffled
+
+
 class WrittenFilesTests(unittest.TestCase):
     @unittest.skipUnless(os.path.exists(bt.DATASET) or os.path.exists(bt.TRAIN), "not built yet")
     def test_written_files(self):
