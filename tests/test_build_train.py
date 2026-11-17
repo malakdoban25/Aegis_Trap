@@ -107,7 +107,7 @@ class SplitTests(unittest.TestCase):
 
 
 class WrittenFilesTests(unittest.TestCase):
-    @unittest.skipUnless(os.path.exists(bt.TRAIN) and os.path.exists(bt.TEST), "train.jsonl not built yet")
+    @unittest.skipUnless(os.path.exists(bt.DATASET) or os.path.exists(bt.TRAIN), "not built yet")
     def test_written_files(self):
         self.assertEqual(bt.check(), 0)
 

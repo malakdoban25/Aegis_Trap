@@ -1,13 +1,18 @@
 """
-Phase 5.4 step 3 (2026-11-16): turn the reviewed labels into training rows and
-split them by command family.
+Phase 5.4 step 3 (2026-11-16): turn the reviewed labels into training rows.
 
-    python tools/build_train.py build --dry-run   # show the split, write nothing
-    python tools/build_train.py build             # write train.jsonl, test.jsonl, split_summary.json
-    python tools/build_train.py check             # re-read the written files and verify every row
+    python tools/build_train.py build                   # write dataset.jsonl (all rows, no split)
+    python tools/build_train.py build --split --dry-run # show the family split, write nothing
+    python tools/build_train.py build --split           # write train.jsonl, test.jsonl, split_summary.json
+    python tools/build_train.py check                   # re-read the written file(s) and verify every row
+
+Malak, 2026-11-17: one file without a split for now (dataset.jsonl). The split
+mode stays for the held-out evaluation; it is deterministic, so it can be made
+later from the same labels. Each mode deletes the other mode's files, so only
+one layout exists at a time.
 
 Input:  insight_data/labeled.jsonl (reviewed labels) + insight_data/commands.jsonl (sources).
-Output: insight_data/train.jsonl and insight_data/test.jsonl, one row per line:
+Output: insight_data/dataset.jsonl (or train.jsonl + test.jsonl), one row per line:
     {"messages": [{"role": "system", "content": SYSTEM_PROMPT},
                   {"role": "user", "content": <command, unchanged>},
                   {"role": "assistant", "content": <label as minified JSON>}],
@@ -49,6 +54,7 @@ LABELED = os.path.join(DATA, "labeled.jsonl")
 COMMANDS = os.path.join(DATA, "commands.jsonl")
 TRAIN = os.path.join(DATA, "train.jsonl")
 TEST = os.path.join(DATA, "test.jsonl")
+DATASET = os.path.join(DATA, "dataset.jsonl")
 SUMMARY = os.path.join(DATA, "split_summary.json")
 
 TEST_SHARE = 0.15
@@ -227,7 +233,14 @@ def write_jsonl(path, rows):
             f.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-def build(dry_run):
+def _remove(*paths):
+    for path in paths:
+        if os.path.exists(path):
+            os.remove(path)
+            print(f"removed {os.path.relpath(path, ROOT)}")
+
+
+def build(dry_run, do_split):
     labeled, sources, problems = load_entries()
     if problems:
         print("NOT BUILT, input problems:")
@@ -244,6 +257,25 @@ def build(dry_run):
         print("NOT BUILT, row problems:")
         print("\n".join("  " + p for p in problems[:50]))
         return 1
+    if not do_split:
+        counts = {key: Counter() for key in ("stage", "danger", "source")}
+        for r in rows:
+            label = json.loads(r["messages"][2]["content"])
+            counts["stage"][label["stage"]] += 1
+            counts["danger"][label["danger"]] += 1
+            counts["source"][r["meta"]["source"]] += 1
+        print(f"rows: {len(rows)}   families: {len({r['meta']['family'] for r in rows})}")
+        for key, c in counts.items():
+            print(f"\n{key}")
+            for k, n in c.most_common():
+                print(f"  {k:22} {n:5}")
+        if dry_run:
+            print("\nDry run: nothing written.")
+            return 0
+        write_jsonl(DATASET, rows)
+        _remove(TRAIN, TEST, SUMMARY)
+        print(f"\nWrote {os.path.relpath(DATASET, ROOT)}")
+        return 0
     test_fams = split(rows)
     train = [r for r in rows if r["meta"]["family"] not in test_fams]
     test = [r for r in rows if r["meta"]["family"] in test_fams]
@@ -254,6 +286,7 @@ def build(dry_run):
         return 0
     write_jsonl(TRAIN, train)
     write_jsonl(TEST, test)
+    _remove(DATASET)
     with open(SUMMARY, "w", encoding="utf-8", newline="\n") as f:
         json.dump(summary, f, indent=1)
         f.write("\n")
@@ -263,14 +296,18 @@ def build(dry_run):
 
 
 def check():
-    """Re-read train.jsonl and test.jsonl and verify them against labeled.jsonl."""
-    for path in (TRAIN, TEST):
-        if not os.path.exists(path):
-            print(f"missing {os.path.relpath(path, ROOT)}: run `build` first")
-            return 1
+    """Re-read the written file(s) and verify them against labeled.jsonl."""
+    if os.path.exists(DATASET):
+        files = (("dataset", DATASET),)
+    elif os.path.exists(TRAIN) and os.path.exists(TEST):
+        files = (("train", TRAIN), ("test", TEST))
+    else:
+        print("nothing to check: run `build` first")
+        return 1
+    is_split = len(files) == 2
     labeled = {e["id"]: e for e in read_jsonl(LABELED)}
     problems, seen, fams, test_stages = [], Counter(), {}, set()
-    for name, path in (("train", TRAIN), ("test", TEST)):
+    for name, path in files:
         with open(path, "rb") as f:
             raw = f.read()
         if b"\r" in raw:
@@ -297,6 +334,14 @@ def check():
     missing = set(labeled) - set(seen)
     if missing:
         problems.append(f"{len(missing)} labeled entries missing, e.g. {sorted(missing)[:3]}")
+    if not is_split:
+        if problems:
+            print(f"CHECK FAILED: {len(problems)} problems")
+            print("\n".join("  " + p for p in problems[:50]))
+            return 1
+        print(f"CHECK OK: {sum(seen.values())} rows ({len(labeled)} labeled) in "
+              f"{os.path.relpath(DATASET, ROOT)}, every row valid.")
+        return 0
     leaked = sorted(f for f, sides in fams.items() if len(sides) > 1)
     if leaked:
         problems.append(f"families in both train and test: {leaked[:10]}")
@@ -317,10 +362,11 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build")
-    b.add_argument("--dry-run", action="store_true", help="show the split, write nothing")
+    b.add_argument("--dry-run", action="store_true", help="show the counts, write nothing")
+    b.add_argument("--split", action="store_true", help="write train.jsonl + test.jsonl instead")
     sub.add_parser("check")
     args = p.parse_args(argv)
-    return build(args.dry_run) if args.cmd == "build" else check()
+    return build(args.dry_run, args.split) if args.cmd == "build" else check()
 
 
 if __name__ == "__main__":
