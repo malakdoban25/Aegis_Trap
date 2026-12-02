@@ -5,10 +5,19 @@ IOC extraction from one command line (code, not the model).
         [{"type": "url", "value": "http://198.51.100.7/x.sh", "source": "command"},
          {"type": "ipv4", "value": "198.51.100.7", "source": "command"}]
 
-Types: ipv4, ipv6, url, domain, md5, sha1, sha256. source is "command" (seen
-as typed) or "base64" (seen after decoding an inline base64 blob, e.g.
+Types: ipv4, ipv6, url, domain, md5, sha1, sha256, pool, wallet_monero,
+wallet_bitcoin, wallet_ethereum. source is "command" (seen as typed) or
+"base64" (seen after decoding an inline base64 blob, e.g.
 `echo <b64> | base64 -d`). Every IOC is only "seen in the command": nothing
 is looked up, resolved or verified, and an attacker can type fake ones.
+
+Mining (pool, wallet_*): a pool is "host:port" taken from a stratum URL or from
+the value of -o / --url / --pool (port required there, so `ssh -o Opt=1` and
+`curl -o file` are not pools); its host is also reported as ipv4/ipv6/domain.
+Wallets: Monero (95 or 106 chars, base58 alphabet, starts with 4 or 8: no
+checksum, Monero uses Keccak), Bitcoin legacy 1.../3... (Base58Check verified),
+Ethereum 0x + 40 hex. Not covered: bech32 (bc1...), Litecoin, Ravencoin,
+Zcash and other coins.
 
 The input is hostile. Each pattern below is a single character class run
 (no nested quantifiers), so matching stays linear even on a 16384-char line;
@@ -17,6 +26,7 @@ the candidates are then checked in plain Python. Output size is capped.
 
 import base64
 import binascii
+import hashlib
 import ipaddress
 import re
 
@@ -33,6 +43,17 @@ _IPV6ISH = re.compile(r"[0-9A-Fa-f:.]+")
 _HEX = re.compile(r"[0-9A-Fa-f]+")
 _B64 = re.compile(r"[A-Za-z0-9+/_-]+={0,2}")
 _HASHES = {32: "md5", 40: "sha1", 64: "sha256"}
+_ALNUM = re.compile(r"[A-Za-z0-9]+")
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+_B58_SET = frozenset(_B58)
+# stratum+tcp://user:pass@host:3333/path  (group 1 = everything after "://")
+_STRATUM = re.compile(r"(?i)\bstratum[0-9]*(?:\+[a-z]+)?://([^\s'\"<>`|;(){}\\]+)")
+# miner flag: -o host:port | --url=host:port | --pool "tcp://host:port"
+# (group 1 = host[:port], path cut off); each part is one character-class run.
+_POOL_FLAG = re.compile(
+    r"(?:^|\s)(?:-o|--url|--pool)(?:\s+|=)['\"]?"
+    r"(?:(?:stratum[0-9]*(?:\+[a-z]+)?|tcp|ssl|tls)://)?"
+    r"([^\s'\"<>`|;(){}\\/]+)")
 
 # Two-letter TLDs are country codes; these ones are far more often file
 # extensions (install.sh, x.py, Makefile.am, a.tar.gz), so outside a URL or
@@ -103,6 +124,71 @@ def _url_host(url):
     return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
 
 
+def _host_port(text, require_port):
+    """(host, port) from 'user:pw@host:3333/x', '[::1]:3333' or 'host'; None if invalid."""
+    text = re.split(r"[/?#]", text.rsplit("@", 1)[-1], maxsplit=1)[0]
+    if text.startswith("["):
+        host, _, rest = text[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else ""
+    elif text.count(":") <= 1:
+        host, _, port = text.partition(":")
+    else:
+        return None
+    if port and not (port.isascii() and port.isdigit() and 1 <= int(port) <= 65535):
+        return None
+    if require_port and not port:
+        return None
+    addr = _ip(host)
+    if addr is not None:
+        return str(addr), port
+    name = _domain(host, allow_any_tld=True)       # a pool host is a domain by context
+    return (name, port) if name else None
+
+
+def _pools(text, source, out):
+    candidates = [(m.group(1), False) for m in _STRATUM.finditer(text)]
+    candidates += [(m.group(1), True) for m in _POOL_FLAG.finditer(text)]
+    for raw, require_port in candidates:
+        parsed = _host_port(raw.rstrip(".,:'\""), require_port)
+        if parsed is None:
+            continue
+        host, port = parsed
+        addr = _ip(host)
+        shown = "[%s]" % host if addr is not None and addr.version == 6 else host
+        out.add("pool", shown + (":" + port if port else ""), source)
+        if addr is not None:
+            out.add("ipv%d" % addr.version, host, source)
+        else:
+            out.add("domain", host, source)
+
+
+def _btc_ok(addr):
+    """Base58Check for legacy Bitcoin addresses (version byte 0 for '1', 5 for '3')."""
+    num = 0
+    for ch in addr:
+        num = num * 58 + _B58.index(ch)
+    try:
+        raw = num.to_bytes(25, "big")
+    except OverflowError:
+        return False
+    if raw[0] != (0 if addr[0] == "1" else 5):
+        return False
+    return hashlib.sha256(hashlib.sha256(raw[:21]).digest()).digest()[:4] == raw[21:]
+
+
+def _wallets(text, source, out):
+    for m in _ALNUM.finditer(text):
+        run, n = m.group(0), len(m.group(0))
+        if n == 42 and run[:2] in ("0x", "0X") and _HEX.fullmatch(run, 2):
+            if len(set(run[2:].lower())) > 4:
+                out.add("wallet_ethereum", run.lower(), source)
+        elif n in (95, 106) and run[0] in ("48" if n == 95 else "4") and _B58_SET.issuperset(run):
+            if len(set(run)) > 4:
+                out.add("wallet_monero", run, source)
+        elif 26 <= n <= 35 and run[0] in "13" and _B58_SET.issuperset(run) and _btc_ok(run):
+            out.add("wallet_bitcoin", run, source)
+
+
 def _scan(text, source, out, depth):
     for m in _URL.finditer(text):
         url = m.group(0).rstrip(".,:'\"")
@@ -139,8 +225,13 @@ def _scan(text, source, out, depth):
     for m in _HEX.finditer(text):
         token = m.group(0)
         kind = _HASHES.get(len(token))
+        if kind == "sha1" and text[max(0, m.start() - 2):m.start()].lower() == "0x":
+            continue                                  # 0x + 40 hex is an Ethereum wallet, not a SHA-1
         if kind and len(set(token.lower())) > 4 and not token.isdigit():
             out.add(kind, token.lower(), source)
+
+    _pools(text, source, out)
+    _wallets(text, source, out)
 
     if depth < MAX_DEPTH:
         for decoded in _base64_blobs(text):

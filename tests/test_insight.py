@@ -97,6 +97,65 @@ class IocTests(unittest.TestCase):
         self.assertEqual(iocs.extract(None), [])
 
 
+XMR = "4AdUndXHHZ6cfufTMvppY6JwXNouMBzSkbLYfpAV5Usx3skxNgYeYTRj5UzqtReoS44qo9mtmXCqY45DJ852K5Jv2684Rge"
+BTC1, BTC3 = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy"
+ETH = "0x" + "1a2b3c4d5e" * 4
+
+
+class MiningIocTests(unittest.TestCase):
+    def test_playbook_miner_line(self):
+        found = values(f"./kworker -o pool.miner.example:3333 -u {XMR} --donate-level 1 -B")
+        self.assertIn(("pool", "pool.miner.example:3333"), found)
+        self.assertIn(("domain", "pool.miner.example"), found)
+        self.assertIn(("wallet_monero", XMR), found)
+
+    def test_stratum_url_with_credentials_and_worker_suffix(self):
+        found = values(f"xmrig --url=stratum+tcp://u:p@198.51.100.20:4444/x -u {XMR}.rig1")
+        self.assertIn(("pool", "198.51.100.20:4444"), found)
+        self.assertIn(("ipv4", "198.51.100.20"), found)
+        self.assertIn(("wallet_monero", XMR), found)
+        self.assertNotIn("u:p", " ".join(v for _, v in found))      # login part is not kept in the pool
+
+    def test_pool_forms(self):
+        self.assertIn(("pool", "[2001:db8::5]:3333"), values("./m --pool [2001:db8::5]:3333"))
+        self.assertIn(("pool", "pool.example.com:443"), values("cpuminer -o stratum+ssl://pool.example.com:443"))
+        self.assertIn(("pool", "pool.example.com"), values("x stratum2+tcp://POOL.example.com/a"))
+
+    def test_pool_needs_a_port_after_a_flag(self):
+        for cmd in ["ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 host", "curl -o out.txt http://203.0.113.45/x",
+                    "gcc -o a.out x.c", "x -o localhost:3333", "x -o host.com:99999", "x -o a:b:c:1"]:
+            self.assertEqual(values(cmd, "pool"), [], cmd)
+
+    def test_bitcoin_needs_valid_checksum(self):
+        self.assertEqual(values(f"echo {BTC1} {BTC3}", "wallet_bitcoin"),
+                         [("wallet_bitcoin", BTC1), ("wallet_bitcoin", BTC3)])
+        self.assertEqual(values(f"echo {BTC1[:-1]}b"), [])              # one character changed
+
+    def test_ethereum_is_not_also_a_sha1(self):
+        found = values(f"miner -u {ETH.upper().replace('0X', '0x')}")
+        self.assertEqual([k for k, _ in found], ["wallet_ethereum"])
+        self.assertEqual(found[0][1], ETH)                              # lower-cased
+        self.assertEqual([k for k, _ in values("echo " + "1a2b3c4d5e" * 4)], ["sha1"])
+
+    def test_monero_false_positives(self):
+        for cmd in [f"echo {XMR[:-1]}", f"echo 7{XMR[1:]}", "echo " + "4" * 95, "echo " + "4" * 94 + "0"]:
+            self.assertEqual(values(cmd, "wallet_monero"), [], cmd)
+
+    def test_wallet_inside_base64(self):
+        payload = base64.b64encode(f"./m -o pool.example.com:3333 -u {XMR}".encode()).decode()
+        found = iocs.extract(f"echo {payload} | base64 -d | sh")
+        self.assertIn({"type": "wallet_monero", "value": XMR, "source": "base64"}, found)
+        self.assertIn({"type": "pool", "value": "pool.example.com:3333", "source": "base64"}, found)
+
+    def test_hostile_long_lines_stay_fast(self):
+        for line in [" " * 16384, "-o " * 5000, ("-o" + " " * 100) * 160, "1" * 14000, "stratum+tcp://" * 1000,
+                     "-o a.com:1 " * 1500, XMR * 150]:
+            start = time.perf_counter()
+            found = iocs.extract(line)
+            self.assertLess(time.perf_counter() - start, 1.0)
+            self.assertLessEqual(len(found), iocs.MAX_IOCS)
+
+
 class SchemaTests(unittest.TestCase):
     def test_good(self):
         self.assertEqual(schema.validate(GOOD), GOOD)
