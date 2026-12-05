@@ -9,22 +9,48 @@
 </head>
 <body>
   <header class="hero">
-    <h1>Aegis-Trap</h1>
-    <span class="subtitle">SSH honeypot analyst dashboard</span>
-    <span id="feed" class="feed off">Live feed: connecting</span>
+    <div class="hero-inner">
+      <div class="hero-top">
+        <svg class="mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <path d="M20 3 34 8.5v10.2c0 8.6-5.6 15.4-14 18.3C11.600 34.100 6 27.300 6 18.700V8.500L20 3Z" fill="#F2A93B" fill-opacity=".18" stroke="#F2A93B" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M13 21.500 17.500 17 13 12.500M20.500 22h7" stroke="#fff" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div>
+          <h1>Aegis-Trap</h1>
+          <span class="subtitle">SSH honeypot analyst dashboard</span>
+        </div>
+        <span id="feed" class="feed off">Live feed: connecting</span>
+      </div>
+      <div class="totals" aria-label="Totals for the sessions in the list">
+        <div class="total"><div class="num" id="stat-sessions">0</div><div class="lbl">Sessions</div></div>
+        <div class="total liveTile" id="tile-live"><div class="num" id="stat-live">0</div><div class="lbl">Connected now</div></div>
+        <div class="total"><div class="num" id="stat-commands">0</div><div class="lbl">Commands captured</div></div>
+        <div class="total"><div class="num" id="stat-countries">0</div><div class="lbl">Countries</div></div>
+      </div>
+    </div>
   </header>
 
   <main class="layout">
     <aside class="panel library">
-      <h2>Sessions</h2>
-      <input id="ip-filter" type="search" placeholder="Filter by attacker IP" autocomplete="off">
+      <div class="panel-head">
+        <h2>Sessions</h2>
+        <span class="count" id="library-count"></span>
+      </div>
+      <label class="search">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.500"/><path d="m10.500 10.500 3 3"/></svg>
+        <input id="ip-filter" type="search" placeholder="Filter by attacker IP" autocomplete="off" aria-label="Filter sessions by attacker IP">
+      </label>
       <ul id="session-list" class="session-list"></ul>
-      <button id="load-more" class="btn" hidden>Load older sessions</button>
+      <div class="library-foot"><button id="load-more" class="btn quiet" hidden>Load older sessions</button></div>
       <p id="library-empty" class="muted" hidden>No sessions yet.</p>
     </aside>
 
     <section id="detail" class="detail">
       <div class="panel placeholder">
+        <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <path d="M20 3 34 8.500v10.200c0 8.600-5.600 15.400-14 18.300C11.600 34.100 6 27.300 6 18.700V8.500L20 3Z" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"/>
+          <path d="M13 21.500 17.500 17 13 12.500M20.500 22h7" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
         <h2>No session selected</h2>
         <p class="muted">Pick a session from the list. New sessions appear there live.</p>
       </div>
