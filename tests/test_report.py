@@ -217,6 +217,19 @@ class Checks(unittest.TestCase):
         self.assertEqual([t["id"] for t in r["report"]["phases"][0]["techniques"]], ["T1082"])
         self.assertEqual(len(r["report"]["phases"]), 2)
 
+    def test_real_id_with_wrong_name_dropped(self):
+        # seen from the 2B model: real sub-technique IDs with invented names
+        a = good_answer()
+        a["phases"][1]["techniques"] = [
+            {"id": "T1059.006", "name": "Run a binary in the background", "evidence_seqs": [4]},
+            {"id": "T1059.004", "name": "Unix Shell", "evidence_seqs": [4]},
+            {"id": "T1036.005", "name": "Masquerading", "evidence_seqs": [4]},          # parent name: ok
+            {"id": "T1496.001", "name": "Resource Hijacking: Compute Hijacking", "evidence_seqs": [4]}]
+        r = self.check(a)
+        self.assertEqual([t["id"] for t in r["report"]["phases"][1]["techniques"]],
+                         ["T1059.004", "T1036.005", "T1496.001"])
+        self.assertTrue(any("T1059.006 does not match" in p for p in r["problems"]))
+
     def test_technique_in_prose_checked(self):
         a = good_answer()
         a["risk_explanation"] = "Matches T9999.123 behaviour."

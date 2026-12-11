@@ -21,7 +21,8 @@ that fails, so one bad sentence never costs the whole report:
     whose grammar sampler then can only produce this shape);
   - references: every #seq must be a command of this session, every IOC<n> an
     id from the brief, every technique ID a current ATT&CK v20.1 technique
-    (backend/attack_techniques.json, from tools/fetch_attack.py);
+    (backend/attack_techniques.json, from tools/fetch_attack.py) whose official
+    name matches the name the model wrote (a real ID with a made-up name is dropped);
   - grounding: any IP, URL, domain, hash or wallet in the text (also defanged
     ones like 203.0.113[.]5) must be one the session contains.
 
@@ -136,6 +137,32 @@ def technique_name(tid, techniques):
     return f"{parent['name']}: {t['name']}" if parent else t["name"]
 
 
+_STOPWORDS = {"and", "or", "the", "a", "an", "of", "for", "to", "from", "with", "in", "on", "via", "by"}
+
+
+def _words(text):
+    return {w for w in re.findall(r"[a-z0-9]+", str(text).lower()) if w not in _STOPWORDS}
+
+
+def name_matches(tid, model_name, techniques):
+    """True if the model's name fits the technique's real name: at least half the
+    words of the official name, the sub-technique name or the parent name appear
+    in it. A real ID with a made-up name (T1059.006 "Run a binary in the
+    background") means the model picked the ID blindly."""
+    t = techniques.get(tid)
+    if not t:
+        return False
+    given = _words(model_name)
+    candidates = [t["name"], technique_name(tid, techniques)]
+    if "." in tid and tid.split(".")[0] in techniques:
+        candidates.append(techniques[tid.split(".")[0]]["name"])
+    for cand in candidates:
+        want = _words(cand)
+        if want and len(want & given) * 2 >= len(want):
+            return True
+    return False
+
+
 # ---- checks on the model's prose ---------------------------------------------
 
 _SEQ_REF = re.compile(r"#(\d{1,7})\b")
@@ -228,6 +255,9 @@ def _check_phase(n, phase, brief, techniques, problems):
         name = t.get("name")
         if not isinstance(name, str) or len(name) > LIMITS["technique_name"]:
             problems.append(f"{where}: {tid} has a bad name, dropped")
+            continue
+        if not name_matches(tid, name, techniques):
+            problems.append(f"{where}: {tid} does not match the name the model gave, dropped")
             continue
         out["techniques"].append({"id": tid, "model_name": tidy(name),
                                   "evidence_seqs": sorted(set(seqs))[:MAX_EVIDENCE]})

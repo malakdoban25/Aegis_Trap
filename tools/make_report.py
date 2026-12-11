@@ -6,13 +6,15 @@ Build the threat report for one session from the command line.
     python tools/make_report.py --playbook miner_dropper      lab playbook replayed offline:
                                                               replies from state_manager, insights
                                                               from the gold labels (labeled.jsonl)
+    ... --model URL      ask the report model's llama-server (default: AEGIS_REPORT_URL)
+    ... --save-answer F  also save the model's raw answer to F (to reuse with --stub)
     ... --stub FILE      use a saved model answer (JSON) instead of the model (layout checks)
     ... --stub auto      a trivial generated answer (one phase, no techniques)
     ... --out FILE       write the Markdown to FILE instead of printing it
     ... --db PATH        another database (default: AEGIS_DB_PATH or backend/aegis.db)
 
-Without --stub the AI sections say "not available" (the model client comes in step 4).
-Nothing is written to the database.
+Without --model/AEGIS_REPORT_URL or --stub the AI sections say "not available".
+Timing and token counts go to stderr. Nothing is written to the database.
 """
 
 import argparse
@@ -25,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 
 import report_brief    # noqa: E402
+import report_model    # noqa: E402
 import report_render   # noqa: E402
 import report_schema   # noqa: E402
 
@@ -127,6 +130,9 @@ def main(argv=None):
     ap.add_argument("--db")
     ap.add_argument("--brief", action="store_true")
     ap.add_argument("--stub")
+    ap.add_argument("--model")
+    ap.add_argument("--save-answer")
+    ap.add_argument("--n-predict", type=int)
     ap.add_argument("--out")
     args = ap.parse_args(argv)
     if bool(args.session_id) == bool(args.playbook):
@@ -148,6 +154,18 @@ def main(argv=None):
                     answer = f.read()
             result = report_schema.validate(answer, brief, techniques)
             meta.update(stub=True, model="stub: saved answer, layout check", ai_note=None)
+        elif args.model or report_model.REPORT_URL:
+            try:
+                answer, info = report_model.generate(brief["text"], url=args.model, n_predict=args.n_predict)
+            except (report_model.ModelUnavailable, report_model.ModelError) as e:
+                sys.exit(f"report model: {e}")
+            print("model: " + json.dumps(info), file=sys.stderr)
+            if args.save_answer:
+                with open(args.save_answer, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(answer)
+            result = report_schema.validate(answer, brief, techniques)
+            print(f"checks: {result['status']}", file=sys.stderr)
+            meta.update(model=info.get("model") or "report model", ai_note=None)
         text = report_render.render(session, brief, result, meta, techniques)
         if result and result["problems"]:
             print("checks dropped: " + "; ".join(result["problems"]), file=sys.stderr)
