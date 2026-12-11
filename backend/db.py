@@ -29,9 +29,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     duration_s     INTEGER,
     command_count  INTEGER,
     session_json   TEXT,     -- full session document from session_end
-    report_status  TEXT,     -- NULL pending / ok / failed
-    report         TEXT,
-    geo            TEXT      -- geo.lookup() result as JSON; NULL: no GeoIP database yet
+    report_status  TEXT,     -- local report (report_worker.py): NULL pending / ok / partial / failed
+    report         TEXT,     -- its Markdown (also when failed: the code-written sections)
+    geo            TEXT,     -- geo.lookup() result as JSON; NULL: no GeoIP database yet
+    report_info    TEXT,     -- JSON: model, timings, what the checks dropped
+    bedrock_status TEXT,     -- optional Bedrock report from the honeypot (AEGIS_BEDROCK_REPORT=1)
+    bedrock_report TEXT
 );
 CREATE TABLE IF NOT EXISTS auth_attempts (
     session_id  TEXT NOT NULL,
@@ -81,6 +84,17 @@ def connect(path: str = None) -> sqlite3.Connection:
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
     if "geo" not in columns:  # database created before geolocation existed
         conn.execute("ALTER TABLE sessions ADD COLUMN geo TEXT")
+    if "bedrock_report" not in columns:
+        # Database from before the local report (2026-12-12): report/report_status held
+        # the honeypot's Bedrock report. Move it aside; the report worker writes new ones.
+        had_report = "report_status" in columns and "report" in columns
+        with conn:
+            for col in ("report_status", "report", "report_info", "bedrock_status", "bedrock_report"):
+                if col not in columns:
+                    conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} TEXT")
+            if had_report:
+                conn.execute("UPDATE sessions SET bedrock_status = report_status, bedrock_report = report, "
+                             "report_status = NULL, report = NULL")
     return conn
 
 
@@ -151,8 +165,8 @@ def store_event(conn, event: dict, geolocate=None) -> None:
             _add_transfer(conn, sid, event)
         elif etype == "session_end":
             _store_session_end(conn, sid, event.get("session") or {})
-        elif etype == "report":
-            conn.execute("UPDATE sessions SET report_status = ?, report = ? WHERE session_id = ?",
+        elif etype == "report":     # only the honeypot's optional Bedrock report arrives as an event
+            conn.execute("UPDATE sessions SET bedrock_status = ?, bedrock_report = ? WHERE session_id = ?",
                          (event.get("status"), event.get("report"), sid))
         if geolocate and etype in ("auth", "session_start", "session_end"):
             _fill_geo(conn, sid, geolocate)
@@ -239,11 +253,12 @@ def _decode_insight(raw):
 
 
 def _get_session(conn, sid: str):
-    row = conn.execute(f"SELECT {LIST_COLUMNS}, report FROM sessions WHERE session_id = ?",
+    row = conn.execute(f"SELECT {LIST_COLUMNS}, report, report_info FROM sessions WHERE session_id = ?",
                        (sid,)).fetchone()
     if row is None:
         return None
     out = _decode(row)
+    out["report_info"] = _decode_insight(out.get("report_info"))
     q = lambda sql: [dict(r) for r in conn.execute(sql, (sid,))]
     out["auth_attempts"] = q("SELECT timestamp, username, password, result FROM auth_attempts "
                              "WHERE session_id = ? ORDER BY timestamp")
@@ -255,6 +270,30 @@ def _get_session(conn, sid: str):
                               "WHERE session_id = ? ORDER BY timestamp")
     out["insight_summary"] = _summary(out["commands"])
     return out
+
+
+# ---- report worker -------------------------------------------------------------
+
+def sessions_needing_report(conn, limit: int = 50) -> list:
+    """Ended shell/SFTP sessions without a local report, most recently ended first
+    (a session that just ended goes before an old backlog)."""
+    with _lock:
+        return [r[0] for r in conn.execute(
+            "SELECT session_id FROM sessions WHERE start_time IS NOT NULL AND end_time IS NOT NULL "
+            "AND report_status IS NULL ORDER BY end_time DESC LIMIT ?", (limit,))]
+
+
+def unanalyzed_count(conn, sid: str) -> int:
+    """Commands the insight worker has not reached yet ("pending" records count as done)."""
+    with _lock:
+        return conn.execute("SELECT COUNT(*) FROM commands WHERE session_id = ? AND insight IS NULL",
+                            (sid,)).fetchone()[0]
+
+
+def save_report(conn, sid: str, status: str, report: str, info: dict) -> None:
+    with _lock, conn:
+        conn.execute("UPDATE sessions SET report_status = ?, report = ?, report_info = ? WHERE session_id = ?",
+                     (status, report, json.dumps(info, default=str), sid))
 
 
 # ---- insight worker ----------------------------------------------------------

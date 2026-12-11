@@ -66,7 +66,12 @@ class Storage(unittest.TestCase):
         self.assertEqual(len(s["auth_attempts"]), 2)
         self.assertEqual([c["command"] for c in s["commands"]], ["whoami", "uname -a"])
         self.assertEqual(s["end_time"], "2026-10-28T10:01:00")
-        self.assertEqual((s["report_status"], s["report"]), ("ok", "# Report"))
+        # A `report` event is the honeypot's optional Bedrock report: stored aside, the
+        # dashboard's report comes from the backend's report worker.
+        self.assertEqual((s["report_status"], s["report"]), (None, None))
+        row = self.conn.execute("SELECT bedrock_status, bedrock_report FROM sessions WHERE session_id = ?",
+                                (SID,)).fetchone()
+        self.assertEqual(tuple(row), ("ok", "# Report"))
 
     def test_replay_adds_nothing(self):
         for _ in range(2):
@@ -109,7 +114,7 @@ class Api(unittest.TestCase):
         lib = self.client.get("/api/sessions").json()
         self.assertEqual([s["session_id"] for s in lib], [SID])
         one = self.client.get(f"/api/sessions/{SID}").json()
-        self.assertEqual(one["report"], "# Report")
+        self.assertIsNone(one["report"])          # written later by the report worker
         self.assertEqual(self.client.get("/api/sessions/nope").status_code, 404)
 
     def test_rejects_bad_events(self):

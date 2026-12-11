@@ -137,6 +137,7 @@ body.is-empty .body { grid-template-columns: 272px minmax(0, 1fr) }
 .st-live { color: var(--accent); background: var(--accent-bg) }
 .st-ready { color: var(--text-2); background: var(--surface-3) }
 .st-fail { color: var(--bad); background: var(--bad-bg) }
+.st-warn { color: var(--med); background: var(--med-bg) }
 .st-none { color: var(--muted); border: 1px dashed var(--line); padding: 1px 6px }
 .lib-empty { margin: 0; padding: 16px 14px; color: var(--muted); font-size: 13px }
 .lib-foot { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted);

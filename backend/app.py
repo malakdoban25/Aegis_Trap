@@ -10,7 +10,8 @@ Endpoints
     GET  /api/sessions           session library (?ip=, ?limit=, ?offset=)
     GET  /api/sessions/{id}      one session: logins, commands, transfers, report
     GET  /api/stream             live events for the dashboard (text/event-stream),
-                                 plus `insight` events from the insight worker
+                                 plus `insight` events from the insight worker and
+                                 `report` events from the report worker
     GET  /                       dashboard (backend/static/)
 
 Everything in an event is attacker data. It is checked for shape here, stored
@@ -34,6 +35,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import db
 import geo
 import insight_worker
+import report_worker
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 HOST = "127.0.0.1"   # never 0.0.0.0: the dashboard has no login
@@ -59,12 +61,13 @@ _loop = None
 
 
 def _publish_from_thread(event: dict) -> None:
-    """The insight worker runs in its own thread; hand its events to the event loop."""
+    """The workers run in their own threads; hand their events to the event loop."""
     if _loop is not None:
         _loop.call_soon_threadsafe(_publish, event)
 
 
 worker = insight_worker.InsightWorker(conn, publish=_publish_from_thread)
+reporter = report_worker.ReportWorker(conn, publish=_publish_from_thread)
 
 
 @contextlib.asynccontextmanager
@@ -72,9 +75,11 @@ async def lifespan(_app):
     global _loop
     _loop = asyncio.get_running_loop()
     worker.start()
+    reporter.start()
     try:
         yield
     finally:
+        reporter.stop()
         worker.stop()
 
 
@@ -140,6 +145,8 @@ async def receive_event(request: Request):
     _publish(_live_view(event))
     if event["type"] in ("command", "session_end"):
         worker.notify()          # the analysis runs later in the worker thread
+    if event["type"] == "session_end":
+        reporter.notify()        # the report waits for the insights, then runs in its thread
     return {"ok": True}
 
 

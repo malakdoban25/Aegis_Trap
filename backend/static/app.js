@@ -233,7 +233,8 @@ function setFeed(on, text) {
 function statusPill(s) {
   if (isLive(s)) { const p = el("span", "st st-live"); p.append(el("span", "live-dot"), "Live"); return p; }
   if (s.report_status === "ok") return el("span", "st st-ready", "Report ready");
-  if (s.report_status === "failed") return el("span", "st st-fail", "Report failed");
+  if (s.report_status === "partial") return el("span", "st st-warn", "Report partial");
+  if (s.report_status === "failed") return el("span", "st st-fail", "Report: no AI");
   return el("span", "st st-none", "Ended");
 }
 
@@ -447,7 +448,8 @@ function viewTabs(s) {
   };
   let repExtra = null;
   if (s.report_status === "ok") repExtra = el("span", "st st-ready", "ready");
-  else if (s.report_status === "failed") repExtra = el("span", "st st-fail", "failed");
+  else if (s.report_status === "partial") repExtra = el("span", "st st-warn", "partial");
+  else if (s.report_status === "failed") repExtra = el("span", "st st-fail", "no AI");
   else if (!isLive(s)) repExtra = el("span", "spin");
   seg.append(tab("commands", `Commands (${s.commands.length})`), tab("report", "Threat report", repExtra));
   h.append(seg, coverage(s));
@@ -523,6 +525,8 @@ function renderMarkdown(md) {
   return root;
 }
 
+const REPORT_BADGE = { ok: ["st-ready", "Ready"], partial: ["st-warn", "Partial"], failed: ["st-fail", "No AI sections"] };
+
 function reportView(s) {
   const v = el("div", "view rep");
   v.id = "view";
@@ -530,17 +534,28 @@ function reportView(s) {
   const head = el("div", "rcard-h");
   head.append(el("h3", null, `Threat report · ${s.src_ip ?? ""}`));
   card.append(head);
-  if (s.report_status === "ok") {
-    head.append(el("span", "st st-ready", "Ready"));
+  const info = s.report_info && typeof s.report_info === "object" ? s.report_info : {};
+  const dropped = Array.isArray(info.problems) ? info.problems.length : 0;
+  if (REPORT_BADGE[s.report_status] && s.report) {
+    const [cls, label] = REPORT_BADGE[s.report_status];
+    const badge = el("span", `st ${cls}`, label);
+    if (s.report_status === "partial") badge.title = `${plural(dropped, "item")} removed by the checks`;
+    head.append(badge);
+    // Fixed text (not part of the report): which parts a model wrote.
+    card.append(el("p", "rnote", s.report_status === "failed"
+      ? "The report model gave no usable answer, so only the sections written by code are shown."
+      : "The summary, attack phases, techniques, assessment, notes and detections are written by a local "
+        + "language model and checked by code. Everything else comes from the stored session."));
     card.append(renderMarkdown(s.report));
-  } else if (s.report_status === "failed") {
-    head.append(el("span", "st st-fail", "Failed"));
-    card.append(el("p", "m", "The report could not be written (see the honeypot console). Commands and evidence are unaffected."));
   } else if (isLive(s)) {
     const p = el("p", "m"); p.append(icon("doc"), "Written when the session ends."); card.append(p);
+  } else if (s.report_status) {
+    head.append(el("span", "st st-fail", "Failed"));
+    card.append(el("p", "m", "The report could not be written (see the backend log). Commands and evidence are unaffected."));
   } else {
     const p = el("p", "m");
-    p.append(el("span", "spin"), `Writing the report from ${plural(s.commands.length, "command")}…`);
+    p.append(el("span", "spin"), `Writing the report from ${plural(s.commands.length, "command")} `
+      + "(it waits for the insight model, then the report model; this can take a few minutes)…");
     card.append(p);
   }
   v.append(card);

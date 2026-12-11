@@ -315,6 +315,9 @@ def _readline_echo(channel, prompt: str, history: list | None = None,
                 channel.send(f"\x1b[{move_back}D")
 
 
+BEDROCK_REPORT = os.environ.get("AEGIS_BEDROCK_REPORT") == "1"   # off by default (uses AWS credits)
+
+
 def _run_bedrock_report(session_data: dict) -> None:
     """Run Bedrock analysis in a background thread and send the result to the
     dashboard (a failure is sent too, so it stops waiting); never raises."""
@@ -560,12 +563,15 @@ class SSHServerHandler(paramiko.ServerInterface):
             print(f"[Session] Failed to write session JSON: {e}")
         # Sent before the report starts, so the dashboard gets session_end first.
         events.emit("session_end", session_id=self.session_id, session=session_data)
-        # Kick off Bedrock analyst report in background — don't block disconnect
-        threading.Thread(
-            target=_run_bedrock_report,
-            args=(session_data,),
-            daemon=True,
-        ).start()
+        # The threat report is written by the backend's local model (report_worker.py).
+        # The old Bedrock report is optional and off unless AEGIS_BEDROCK_REPORT=1
+        # (Malak, 2026-12-12); it runs in the background and never blocks the disconnect.
+        if BEDROCK_REPORT:
+            threading.Thread(
+                target=_run_bedrock_report,
+                args=(session_data,),
+                daemon=True,
+            ).start()
         self.event.set()
 
     def handle_shell(self):
