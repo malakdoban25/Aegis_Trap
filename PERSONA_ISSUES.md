@@ -314,3 +314,11 @@ Also left out on purpose: `bash -i >& /dev/tcp/…`, perl/python socket shells, 
 | 16.13 | **Medium [check].** In the extraction probe (no password typed), `systemctl stop apparmor && echo after` prints `after` after `Failed to stop … Access denied`. | Exit status 1 must stop `&&`. Check in a live session whether the polkit prompt path sets the exit status. | `sys_tools` exit status after `PASSWORD_SENTINEL`. |
 | 16.14 | **Low (tool).** `timeout 60 nc HOST 443` gets family `60`, and returns at once with empty output. | `extract_commands.family` strips `timeout` but not its duration; real `timeout` waits up to 60 s. | `family()` wrapper handling; `timeout` + `nc`. |
 | 16.15 | **Low.** `find / -name "*.pem"` finds nothing (same root as 12.7). | `/etc/ssl/certs` holds hundreds of `.pem` links on a stock server. | VFS seed. |
+
+## 17. ps start time across a new year (2026-12-11)
+
+Found while making the golden test independent of the real clock (`tools/golden.py` now runs the snapshot at a fixed instant). Log only, no code change.
+
+| # | Issue | Why it is wrong | Fix would touch |
+|---|---|---|---|
+| 17.1 | **Medium.** The START/STIME column of boot-time processes (`ps aux`, `ps -ef`, `ps -elf`, `ps faux`, …) is always `%b%d` (e.g. `Dec20`), even when the fake boot (15-45 days before now) falls in the previous year. | procps prints only the year (`2026`) for a process not started in the current year. So every session in early January, when the discussion takes place, shows the wrong format. | `_fmt_ps_aux` / `_fmt_ps_ef` and the other process views in `state_manager.py` (one start-time formatter: `HH:MM` same day, `%b%d` same year, `%Y` otherwise). |

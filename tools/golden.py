@@ -68,20 +68,56 @@ def collect_commands() -> list:
     return sorted(c for c in cmds if c.strip())
 
 
+# The snapshot runs at a fixed instant (when tests/golden_outputs.json was
+# last written). Without this, the boot date (now minus uptime) moves with the
+# real clock: ps prints it as "Oct12", which normalize() can't collapse, so
+# the snapshot broke whenever the boot date crossed into another month.
+FROZEN_NOW = datetime(2026, 11, 11, 12, 52, 55, tzinfo=timezone.utc)
+
+
+class _FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return FROZEN_NOW.astimezone(tz) if tz else FROZEN_NOW.astimezone().replace(tzinfo=None)
+
+    @classmethod
+    def utcnow(cls):
+        return FROZEN_NOW.replace(tzinfo=None)
+
+
+def _honeypot_modules_using_datetime() -> list:
+    honeypot_dir = os.path.join(ROOT, "Honeypot")
+    return [
+        m for m in list(sys.modules.values())
+        if getattr(m, "datetime", None) is datetime
+        and os.path.dirname(os.path.abspath(getattr(m, "__file__", None) or "")) == honeypot_dir
+    ]
+
+
 def run_all(commands: list) -> dict:
     # Keep the snapshot run from appending to the real fallback/unknown logs.
     sm._log_unknown_command = lambda *a, **k: None
     sm._log_net_request = lambda *a, **k: None
-    # The fake boot time is random per process; pin its offset so uptime-style
-    # output is comparable across runs.
-    sm.FAKE_BOOT_TIME = datetime.now(timezone.utc) - timedelta(days=30, hours=5, minutes=17)
-    out = {}
-    for cmd in commands:
-        out[cmd] = sm.get_response(
-            cmd, username="ubuntu", client_ip="10.0.0.5", client_port=50000,
-            vfs=sm.create_session_vfs(),
-        )
-    return out
+    # Every Honeypot module does `from datetime import datetime`; swap that
+    # name for the frozen clock while the snapshot runs.
+    patched = _honeypot_modules_using_datetime()
+    saved_boot = sm.FAKE_BOOT_TIME
+    for m in patched:
+        m.datetime = _FrozenDatetime
+    # The fake boot time is random per process; pin it too.
+    sm.FAKE_BOOT_TIME = FROZEN_NOW - timedelta(days=30, hours=5, minutes=17)
+    try:
+        out = {}
+        for cmd in commands:
+            out[cmd] = sm.get_response(
+                cmd, username="ubuntu", client_ip="10.0.0.5", client_port=50000,
+                vfs=sm.create_session_vfs(),
+            )
+        return out
+    finally:
+        for m in patched:
+            m.datetime = datetime
+        sm.FAKE_BOOT_TIME = saved_boot
 
 
 def diff(stored: dict, live: dict) -> list:
