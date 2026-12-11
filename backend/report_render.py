@@ -3,14 +3,15 @@ Turns one session + the checked model answer into the threat report (Markdown).
 
 Only the Markdown the dashboard renders (static/app.js renderMarkdown): headings,
 lists, pipe tables, fenced code, **bold** and `code`. No italics or quotes, and
-no tables for commands (they can contain |): the timeline is a list.
+no tables for attacker text (it can contain |): commands are list items. The
+only table is the ATT&CK mapping, whose cells come from code and MITRE.
 
-Code writes the facts: session overview, login activity, the command lists,
+Code writes the facts: session overview, login activity, the key commands,
 the tactics the insight model saw, the IOC list (defanged like the dashboard)
 and the risk level (highest final danger). The model writes the summary, the
 phase stories, the technique choice, intent, risk explanation, notes and
-recommendations; its #seq and IOC<n> citations are filled in here. Each
-AI-written section says so in its heading.
+recommendations; its #seq and IOC<n> citations are filled in here. The footer
+says which sections the model wrote.
 
 Attacker text (commands, user names, passwords, paths) goes through
 report_brief.clean(): one line, hidden characters tagged, backticks shown as
@@ -26,7 +27,7 @@ import report_schema
 BACKTICK = "‵"            # shown instead of ` inside attacker text
 MAX_COMMAND_CHARS = 300
 MAX_LOGINS = 50
-MAX_TIMELINE = 300             # command lines listed in section 4
+KEY_COMMANDS = 3               # per phase in section 4: medium or higher only
 STAGE_LABEL = {
     "none": "None", "discovery": "Discovery", "credential-access": "Credential access",
     "collection": "Collection", "execution": "Execution", "persistence": "Persistence",
@@ -107,17 +108,6 @@ def _location(session):
     return report_brief.clean(where + asn, 160, break_tokens=False)
 
 
-def _fact_line(f):
-    if f["analyzed"]:
-        danger = f["danger"]
-        if f.get("danger_rules") and f.get("model_danger") and f["model_danger"] != danger:
-            danger += f" (raised from {f['model_danger']} by rule)"
-        label = f"{STAGE_LABEL.get(f['stage'], f['stage'])}, {danger}"
-    else:
-        label = "not analyzed"
-    return f"- **#{f['seq']}** {f['rel']} {code(f['command'])}: {label}; reply: {f['reply']}"
-
-
 # ---- sections ------------------------------------------------------------------
 
 def _overview(session, brief, risk):
@@ -155,84 +145,92 @@ def _logins(session):
     return out
 
 
-def _timeline(brief, result, meta):
+def _key_commands(facts, n=KEY_COMMANDS, floor="medium"):
+    """Up to n commands of danger `floor` or higher, highest first, shown in
+    session order (floor=None: any analyzed or not)."""
+    rank = {d: i for i, d in enumerate(insight_schema.DANGERS)}
+    pool = [f for f in facts if floor is None or rank.get(f["danger"], -1) >= rank[floor]]
+    top = sorted(pool, key=lambda f: (-rank.get(f["danger"], -1), f["seq"]))[:n]
+    return sorted(top, key=lambda f: f["seq"])
+
+
+def _key_line(f):
+    if f["analyzed"]:
+        danger = f["danger"]
+        if f.get("danger_rules") and f.get("model_danger") and f["model_danger"] != danger:
+            danger += f", raised from {f['model_danger']} by rule"
+        label = f"{STAGE_LABEL.get(f['stage'], f['stage'])}, {danger}"
+    else:
+        label = "not analyzed"
+    return f"- #{f['seq']} {code(f['command'])} ({label}; reply: {f['reply']})"
+
+
+def _progression(brief, result, meta, techniques):
+    """Section 4: the attack as phases (model's story, Kill Chain phase and
+    techniques, checked) with the medium-or-higher commands of each phase (code).
+    The full command list is the dashboard's Commands tab."""
     facts = brief["facts"]
-    by_seq = {f["seq"]: f for f in facts}
-    out = ["## 4. Attack timeline",
-           "Phase titles and stories are AI-written; the command lines under them are facts from the session."]
+    out = ["## 4. Attack progression"]
     if not facts:
         return out + ["The attacker typed no commands."]
     phases = _ai(result, "phases") or []
-    listed, covered = 0, set()
-
-    def lines_for(seqs):
-        nonlocal listed
-        rows = []
-        for seq in seqs:
-            if listed >= MAX_TIMELINE:
-                rows.append("- (more commands in the dashboard's Commands tab)")
-                break
-            rows.append(_fact_line(by_seq[seq]))
-            listed += 1
-        return rows
-
+    if not phases:
+        return out + [_unavailable(meta), "Highest-danger commands:"] + \
+            [_key_line(f) for f in _key_commands(facts, 5, floor=None)]
+    order = []
+    for p in phases:
+        name = report_schema.KILL_CHAIN[p["kill_chain_phase"]]
+        if name not in order:
+            order.append(name)
+    out.append(f"**Kill Chain:** {' > '.join(order)}")
     for n, p in enumerate(phases, start=1):
-        seqs = [f["seq"] for f in facts if p["first_seq"] <= f["seq"] <= p["last_seq"]]
-        covered.update(seqs)
         chain = report_schema.KILL_CHAIN[p["kill_chain_phase"]]
-        out.append(f"### Phase {n}: {fill(p['title'], brief)} (#{p['first_seq']} to #{p['last_seq']}, "
-                   f"Kill Chain: {chain})")
+        out.append(f"### {n}. {fill(p['title'], brief)} ({chain}, #{p['first_seq']} to #{p['last_seq']})")
         out.append(fill(p["story"], brief))
-        out += lines_for(seqs)
-    rest = [f["seq"] for f in facts if f["seq"] not in covered]
-    if rest:
-        out.append("### Commands not in any phase" if phases else "### All commands")
-        if not phases:
-            out.append(_unavailable(meta))
-        out += lines_for(rest)
+        for t in p["techniques"]:
+            seqs = ", ".join(f"#{s}" for s in t["evidence_seqs"])
+            out.append(f"- **{t['id']}** {report_schema.technique_name(t['id'], techniques)}: {seqs}")
+        in_phase = [f for f in facts if p["first_seq"] <= f["seq"] <= p["last_seq"]]
+        out += [_key_line(f) for f in _key_commands(in_phase)]
+    covered = {f["seq"] for p in phases for f in facts if p["first_seq"] <= f["seq"] <= p["last_seq"]}
+    left = [f for f in facts if f["seq"] not in covered]
+    if left:
+        key = _key_commands(left)
+        out.append(f"{len(left)} command{'s' if len(left) != 1 else ''} outside these phases"
+                   + (", the most dangerous:" if key else ", all low danger."))
+        out += [_key_line(f) for f in key]
     return out
 
 
 def _attack(brief, result, techniques):
-    out = ["## 5. MITRE ATT&CK and Cyber Kill Chain",
-           "Tactics the insight model assigned (first command with each tactic):"]
-    first = {}
-    for f in brief["facts"]:
-        if f["analyzed"] and f["stage"] != "none" and f["stage"] not in first:
-            first[f["stage"]] = f["seq"]
-    if first:
-        for stage, seq in first.items():
-            out.append(f"- {STAGE_LABEL[stage]} ({insight_schema.STAGES[stage]}), first at #{seq}")
-    else:
-        out.append("- none (no command was analyzed, or none had security relevance)")
-
-    phases = _ai(result, "phases") or []
+    """Section 5: one table of the techniques (model's choice, MITRE names) and
+    the tactics the insight model assigned (code)."""
+    out = ["## 5. MITRE ATT&CK mapping"]
     merged = {}
-    for p in phases:
+    for p in _ai(result, "phases") or []:
         for t in p["techniques"]:
             entry = merged.setdefault(t["id"], {"seqs": set(), "chain": []})
             entry["seqs"].update(t["evidence_seqs"])
             chain = report_schema.KILL_CHAIN[p["kill_chain_phase"]]
             if chain not in entry["chain"]:
                 entry["chain"].append(chain)
-    out.append("Techniques (chosen by the AI; IDs checked against ATT&CK v20.1, names from MITRE):")
     if merged:
+        out.append("| **Technique** | **Name** | **Tactic** | **Kill Chain** | **Evidence** |")
+        out.append("|---|---|---|---|---|")
         for tid in sorted(merged):
-            info = techniques.get(tid, {})
-            tactics = ", ".join(STAGE_LABEL.get(t, t) for t in info.get("tactics", []))
+            tactics = ", ".join(STAGE_LABEL.get(t, t) for t in techniques.get(tid, {}).get("tactics", []))
             seqs = ", ".join(f"#{s}" for s in sorted(merged[tid]["seqs"]))
-            out.append(f"- **{tid}** {report_schema.technique_name(tid, techniques)}"
-                       + (f" ({tactics})" if tactics else "")
-                       + f"; Kill Chain: {', '.join(merged[tid]['chain'])}; evidence: {seqs}")
+            out.append(f"| {tid} | {report_schema.technique_name(tid, techniques)} | {tactics or '-'} | "
+                       f"{', '.join(merged[tid]['chain'])} | {seqs} |")
     else:
-        out.append("- none available")
-    if phases:
-        order = []
-        for p in phases:
-            name = report_schema.KILL_CHAIN[p["kill_chain_phase"]]
-            if name not in order:
-                order.append(name)
-        out.append(f"Kill Chain phases reached, in session order: {' > '.join(order)}.")
+        out.append("No techniques available.")
+    first = {}
+    for f in brief["facts"]:
+        if f["analyzed"] and f["stage"] != "none" and f["stage"] not in first:
+            first[f["stage"]] = f["seq"]
+    out.append("**Tactics from the insight model** (first command with each): " + (
+        ", ".join(f"{STAGE_LABEL[st]} {insight_schema.STAGES[st]} (#{seq})" for st, seq in first.items())
+        if first else "none"))
     return out
 
 
@@ -282,15 +280,15 @@ def render(session, brief, result=None, meta=None, techniques=None):
         md.append("**Layout check only:** the AI-written parts below come from a stub, not from the report model.")
 
     summary = _ai(result, "summary")
-    md += ["## 1. Executive summary (AI-written)", fill(summary, brief) if summary else _unavailable(meta)]
+    md += ["## 1. Executive summary", fill(summary, brief) if summary else _unavailable(meta)]
     md += _overview(session, brief, risk)
     md += _logins(session)
-    md += _timeline(brief, result, meta)
+    md += _progression(brief, result, meta, techniques)
     md += _attack(brief, result, techniques)
     md += _iocs(brief)
 
     label, why = _ai(result, "intent_label"), _ai(result, "intent_explanation")
-    md += ["## 7. Intent (AI-written)",
+    md += ["## 7. Intent",
            f"**Classification:** {report_schema.INTENT_LABELS[label]}" if label else _unavailable(meta)]
     if why:
         md.append(fill(why, brief))
@@ -300,19 +298,19 @@ def render(session, brief, result=None, meta=None, techniques=None):
            f"after the rule floor; computed by code)" if risk else
            "**Risk level:** UNKNOWN (no command was analyzed by the insight model)"]
     risk_why = _ai(result, "risk_explanation")
-    md.append(f"AI-written explanation: {fill(risk_why, brief)}" if risk_why else _unavailable(meta))
+    md.append(fill(risk_why, brief) if risk_why else _unavailable(meta))
 
-    md += _ai_list("## 9. Analyst notes (AI-written)", _ai(result, "notes"), brief, meta, result)
-    md += _ai_list("## 10. Recommended detections (AI-written)", _ai(result, "recommendations"),
+    md += _ai_list("## 9. Analyst notes", _ai(result, "notes"), brief, meta, result)
+    md += _ai_list("## 10. Recommended detections", _ai(result, "recommendations"),
                    brief, meta, result)
 
     model = meta.get("model") or "none"
     md += ["## How this report was made",
-           "- Written by code from the stored session: sections 2, 3 and 6, the command lines in "
-           "section 4, the tactic list in section 5 and the risk level in section 8.",
+           "- Written by code from the stored session: sections 2, 3 and 6, the key commands in "
+           "section 4, the insight model's tactics in section 5 and the risk level in section 8.",
            f"- Written by a local language model ({report_brief.clean(model, 120, break_tokens=False)}) "
-           "from a trimmed brief: sections 1, 7, 9 and 10, the phase titles and stories in section 4, "
-           "the techniques in section 5 and the risk explanation. The model never saw the honeypot's "
+           "from a trimmed brief: sections 1, 7, 9 and 10, the phase titles, stories and techniques in "
+           "sections 4 and 5, and the risk explanation in section 8. The model never saw the honeypot's "
            "replies. Code checked that every command number, IOC id and technique ID it cites exists "
            "and that any address, URL or hash in its text appears in the session.",
            "- Stage and danger per command come from the fine-tuned insight model and can be wrong. "
@@ -322,5 +320,6 @@ def render(session, brief, result=None, meta=None, techniques=None):
         md.append("- Dropped by the checks: " + "; ".join(
             report_brief.clean(p, 200, break_tokens=False) for p in problems[:20])
             + (f"; and {len(problems) - 20} more" if len(problems) > 20 else ""))
-    # Blank line between blocks, none between the items of one list.
-    return "\n\n".join(md).replace("\n\n- ", "\n- ") + "\n"
+    # Blank line between blocks, none between the items of one list or the rows
+    # of one table (the dashboard starts a new list/table after a blank line).
+    return "\n\n".join(md).replace("\n\n- ", "\n- ").replace("\n\n|", "\n|") + "\n"
