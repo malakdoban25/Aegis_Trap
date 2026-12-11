@@ -277,11 +277,13 @@ class Render(unittest.TestCase):
         s, b = miner_brief()
         md = report_render.render(s, b, None, {"ai_note": "model offline."}, TECHNIQUES)
         for heading in ("## 1.", "## 2. Session overview", "## 3. Login activity", "## 4.", "## 5.",
-                        "## 6. Indicators of compromise", "## 7.", "## 8. Risk", "## 9.", "## 10."):
+                        "## 6. Indicators of compromise", "## 7. Assessment", "## 8.", "## 9."):
             self.assertIn(heading, md)
         self.assertIn("AI sections unavailable", md)
         self.assertIn("Not available: model offline.", md)
         self.assertIn("**Risk level:** CRITICAL", md)
+        self.assertIn("**Risk:** CRITICAL · **Intent:** unknown", md)
+        self.assertNotIn("## 10.", md)
         self.assertIn("hxxp://203.0.113[.]45/x/xmrig.tar.gz", md)
 
     def test_placeholders_filled_and_defanged(self):
@@ -290,7 +292,7 @@ class Render(unittest.TestCase):
         a["notes"] = ["Host 203.0.113.45 and IOC1."]
         r = report_schema.validate(a, b, TECHNIQUES)
         md = report_render.render(s, b, r, {}, TECHNIQUES)
-        notes = md.split("## 9.")[1].split("## 10.")[0]
+        notes = md.split("## 8.")[1].split("## 9.")[0]
         self.assertIn("`203.0.113[.]45`", notes)
         self.assertIn("`hxxp://203.0.113[.]45/x/xmrig.tar.gz`", notes)
         self.assertNotIn("IOC1", notes)
@@ -325,6 +327,28 @@ class Render(unittest.TestCase):
         self.assertEqual(rows, list(range(rows[0], rows[0] + len(rows))))   # one table, no gaps
         self.assertNotIn("AI-written", md)
 
+    def test_at_a_glance(self):
+        s, b = miner_brief()
+        md = report_render.render(s, b, report_schema.validate(good_answer(), b, TECHNIQUES), {}, TECHNIQUES)
+        glance = md.splitlines()[4]
+        self.assertEqual(glance, "**Risk:** CRITICAL · **Intent:** Cryptomining · **Source:** `127.0.0.1` · "
+                                 "**Duration:** 5m 0s · **Commands:** 4 · **IOCs:** 5")
+        self.assertIn("**Intent:** Cryptomining", md.split("## 7. Assessment")[1])
+
+    def test_many_logins_grouped(self):
+        attempts = [{"timestamp": f"2026-12-12T09:{n // 60:02d}:{n % 60:02d}", "username": "root",
+                     "password": f"pw{n}", "result": "REJECTED"} for n in range(30)]
+        attempts += [{"timestamp": "2026-12-12T09:59:00", "username": "admin", "password": "admin",
+                      "result": "ACCEPTED"}]
+        s = make_session([("id", "uid=1000")], attempts=attempts)
+        md = report_render.render(s, report_brief.build(s), None, {}, TECHNIQUES)
+        login = md.split("## 3. Login activity")[1].split("## 4.")[0]
+        self.assertIn("31 attempts with 2 user names:", login)
+        self.assertIn("user `root`: 30 attempts, all rejected, 2026-12-12 09:00:00 to 2026-12-12 09:00:29; "
+                      "passwords: `pw0`, `pw1`, `pw2`, `pw3`, `pw4` and 25 more", login)
+        self.assertIn("user `admin`: 1 attempt, all accepted", login)
+        self.assertEqual(sum(ln.startswith("- ") for ln in login.splitlines()), 2)
+
     def test_passwords_only_in_login_section(self):
         s, b = miner_brief()
         md = report_render.render(s, b, None, {}, TECHNIQUES)
@@ -341,7 +365,7 @@ class Render(unittest.TestCase):
             r = report_schema.validate(f.read(), brief, TECHNIQUES)
         self.assertEqual(r["status"], "ok", r["problems"])
         md = report_render.render(session, brief, r, {"stub": True}, TECHNIQUES)
-        self.assertIn("**Classification:** Cryptomining", md)
+        self.assertIn("**Intent:** Cryptomining", md.split("## 7. Assessment")[1])
         self.assertIn("XMR wallet", md)
         self.assertNotIn("IOC1)", md.split("## 6.")[0])           # every citation was filled in
 

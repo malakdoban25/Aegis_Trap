@@ -26,7 +26,9 @@ import report_schema
 
 BACKTICK = "‵"            # shown instead of ` inside attacker text
 MAX_COMMAND_CHARS = 300
-MAX_LOGINS = 50
+LOGIN_LIST_MAX = 10            # up to this many attempts: one line each; more: grouped by user
+MAX_LOGIN_USERS = 20
+MAX_LOGIN_PASSWORDS = 5
 KEY_COMMANDS = 3               # per phase in section 4: medium or higher only
 STAGE_LABEL = {
     "none": "None", "discovery": "Discovery", "credential-access": "Credential access",
@@ -125,7 +127,7 @@ def _overview(session, brief, risk):
         f"- **Commands received:** {len(facts)} (the honeypot simulates a shell: nothing was executed)",
         f"- **Files uploaded over SFTP:** {len(uploads)} (stored, never opened)",
         f"- **Commands analyzed by the insight model:** {sum(f['analyzed'] for f in facts)} of {len(facts)}",
-        f"- **Risk level:** {risk.upper() if risk else 'UNKNOWN'} (section 8)",
+        f"- **Risk level:** {risk.upper() if risk else 'UNKNOWN'} (section 7)",
     ]
 
 
@@ -136,12 +138,36 @@ def _logins(session):
            "so an accepted login does not show that the attacker knew a real password."]
     if not attempts:
         return out + ["No login attempts were recorded for this connection."]
-    for a in attempts[:MAX_LOGINS]:
-        result = "accepted" if a.get("result") == "ACCEPTED" else "rejected"
-        out.append(f"- {when(a.get('timestamp'))}: user {code(a.get('username'), 80)}, "
-                   f"password {code(a.get('password'), 80)}, {result}")
-    if len(attempts) > MAX_LOGINS:
-        out.append(f"- and {len(attempts) - MAX_LOGINS} more attempts")
+    if len(attempts) <= LOGIN_LIST_MAX:
+        for a in attempts:
+            result = "accepted" if a.get("result") == "ACCEPTED" else "rejected"
+            out.append(f"- {when(a.get('timestamp'))}: user {code(a.get('username'), 80)}, "
+                       f"password {code(a.get('password'), 80)}, {result}")
+        return out
+    # Many attempts (brute force): one line per user name, most attempts first.
+    users = {}
+    for a in attempts:
+        u = users.setdefault(str(a.get("username")), {"n": 0, "ok": 0, "pw": [], "first": None, "last": None})
+        u["n"] += 1
+        u["ok"] += a.get("result") == "ACCEPTED"
+        if a.get("password") not in u["pw"]:
+            u["pw"].append(a.get("password"))
+        ts = str(a.get("timestamp") or "")
+        u["first"] = min(filter(None, (u["first"], ts)), default=None)
+        u["last"] = max(filter(None, (u["last"], ts)), default=None)
+    out.append(f"{len(attempts)} attempts with {len(users)} user name{'s' if len(users) != 1 else ''}:")
+    ranked = sorted(users.items(), key=lambda kv: -kv[1]["n"])
+    for name, u in ranked[:MAX_LOGIN_USERS]:
+        result = ("all rejected" if not u["ok"] else "all accepted" if u["ok"] == u["n"]
+                  else f"{u['ok']} accepted, {u['n'] - u['ok']} rejected")
+        pws = ", ".join(code(p, 40) for p in u["pw"][:MAX_LOGIN_PASSWORDS])
+        more = len(u["pw"]) - MAX_LOGIN_PASSWORDS
+        out.append(f"- user {code(name, 80)}: {u['n']} attempt{'s' if u['n'] != 1 else ''}, {result}, "
+                   f"{when(u['first'])} to {when(u['last'])}; passwords: {pws}"
+                   + (f" and {more} more" if more > 0 else ""))
+    if len(ranked) > MAX_LOGIN_USERS:
+        rest = sum(u["n"] for _n, u in ranked[MAX_LOGIN_USERS:])
+        out.append(f"- {len(ranked) - MAX_LOGIN_USERS} more user names ({rest} attempts)")
     return out
 
 
@@ -278,6 +304,14 @@ def render(session, brief, result=None, meta=None, techniques=None):
           f"**Generated:** {when(meta.get('generated_at'))}  **AI sections:** {status_text}"]
     if meta.get("stub"):
         md.append("**Layout check only:** the AI-written parts below come from a stub, not from the report model.")
+    label = _ai(result, "intent_label")
+    md.append(" · ".join([
+        f"**Risk:** {risk.upper() if risk else 'UNKNOWN'}",
+        f"**Intent:** {report_schema.INTENT_LABELS[label] if label else 'unknown'}",
+        f"**Source:** {code(session.get('src_ip') or 'unknown', 60)}",
+        f"**Duration:** {report_brief.duration_text(session.get('duration_s'))}",
+        f"**Commands:** {len(facts)}",
+        f"**IOCs:** {len(brief['iocs'])}"]))
 
     summary = _ai(result, "summary")
     md += ["## 1. Executive summary", fill(summary, brief) if summary else _unavailable(meta)]
@@ -287,30 +321,29 @@ def render(session, brief, result=None, meta=None, techniques=None):
     md += _attack(brief, result, techniques)
     md += _iocs(brief)
 
-    label, why = _ai(result, "intent_label"), _ai(result, "intent_explanation")
-    md += ["## 7. Intent",
-           f"**Classification:** {report_schema.INTENT_LABELS[label]}" if label else _unavailable(meta)]
+    why = _ai(result, "intent_explanation")
+    md += ["## 7. Assessment",
+           f"**Intent:** {report_schema.INTENT_LABELS[label]}" if label else f"**Intent:** {_unavailable(meta)}"]
     if why:
         md.append(fill(why, brief))
-
-    md += ["## 8. Risk",
-           f"**Risk level:** {risk.upper()} (the highest danger the insight model gave any command, "
-           f"after the rule floor; computed by code)" if risk else
-           "**Risk level:** UNKNOWN (no command was analyzed by the insight model)"]
+    md.append(f"**Risk level:** {risk.upper()} (the highest danger the insight model gave any command, "
+              f"after the rule floor; computed by code)" if risk else
+              "**Risk level:** UNKNOWN (no command was analyzed by the insight model)")
     risk_why = _ai(result, "risk_explanation")
     md.append(fill(risk_why, brief) if risk_why else _unavailable(meta))
 
-    md += _ai_list("## 9. Analyst notes", _ai(result, "notes"), brief, meta, result)
-    md += _ai_list("## 10. Recommended detections", _ai(result, "recommendations"),
+    md += _ai_list("## 8. Analyst notes", _ai(result, "notes"), brief, meta, result)
+    md += _ai_list("## 9. Recommended detections", _ai(result, "recommendations"),
                    brief, meta, result)
 
     model = meta.get("model") or "none"
     md += ["## How this report was made",
-           "- Written by code from the stored session: sections 2, 3 and 6, the key commands in "
-           "section 4, the insight model's tactics in section 5 and the risk level in section 8.",
+           "- Written by code from the stored session: the line under the title (except the intent), "
+           "sections 2, 3 and 6, the key commands in section 4, the insight model's tactics in "
+           "section 5 and the risk level in section 7.",
            f"- Written by a local language model ({report_brief.clean(model, 120, break_tokens=False)}) "
-           "from a trimmed brief: sections 1, 7, 9 and 10, the phase titles, stories and techniques in "
-           "sections 4 and 5, and the risk explanation in section 8. The model never saw the honeypot's "
+           "from a trimmed brief: sections 1, 8 and 9, the phase titles, stories and techniques in "
+           "sections 4 and 5, and the intent and both explanations in section 7. The model never saw the honeypot's "
            "replies. Code checked that every command number, IOC id and technique ID it cites exists "
            "and that any address, URL or hash in its text appears in the session.",
            "- Stage and danger per command come from the fine-tuned insight model and can be wrong. "
