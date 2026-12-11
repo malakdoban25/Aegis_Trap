@@ -2,3 +2,4 @@ graphify-out/cache
 backend/aegis.db*
 backend/geoip/
 .venv/
+backend/attack/

@@ -1,0 +1,50 @@
+{
+  "summary": "The attacker moved to /tmp, checked the CPU and memory, downloaded a miner archive (IOC1) and a binary named kworker (IOC3), made kworker executable and started it as a cryptocurrency miner pointed at a mining pool (IOC4) with a Monero wallet (IOC6), first directly and then in the background with nohup (#8, #9). The commands follow a fixed miner-dropper sequence with no typos, which suggests a script. On a real server this would hijack the CPU for mining.",
+  "phases": [
+    {
+      "title": "Checking the machine",
+      "first_seq": 1,
+      "last_seq": 3,
+      "story": "The attacker changed to /tmp, a world-writable directory, and checked the CPU count and memory, which tells a miner operator how much the machine can earn.",
+      "kill_chain_phase": "reconnaissance",
+      "techniques": [
+        {"id": "T1082", "name": "System Information Discovery", "evidence_seqs": [2, 3]}
+      ]
+    },
+    {
+      "title": "Downloading the miner",
+      "first_seq": 4,
+      "last_seq": 6,
+      "story": "Two files were fetched from the same remote host (IOC2): a miner archive and a binary named kworker, a name that imitates a Linux kernel thread. The archive was then unpacked.",
+      "kill_chain_phase": "delivery",
+      "techniques": [
+        {"id": "T1105", "name": "Ingress Tool Transfer", "evidence_seqs": [4, 5]},
+        {"id": "T1036.005", "name": "Match Legitimate Resource Name or Location", "evidence_seqs": [5]}
+      ]
+    },
+    {
+      "title": "Starting the miner",
+      "first_seq": 7,
+      "last_seq": 10,
+      "story": "kworker was made executable and started with a pool address (IOC4) and a wallet (IOC6), then started again in the background with its output discarded so it keeps running after logout. The attacker checked the process list to confirm it was running.",
+      "kill_chain_phase": "actions-on-objectives",
+      "techniques": [
+        {"id": "T1496.001", "name": "Compute Hijacking", "evidence_seqs": [8, 9]},
+        {"id": "T1059.004", "name": "Unix Shell", "evidence_seqs": [7, 8, 9]}
+      ]
+    }
+  ],
+  "intent_label": "cryptomining",
+  "intent_explanation": "The pool address and wallet in #8 and the --donate-level flag are typical of miner command lines; nothing in the session looks for data, credentials or other hosts.",
+  "risk_explanation": "On a real server the miner would use the CPU continuously, raising cost and slowing services, and the attacker would keep a working login. No persistence across reboots was set up in this session.",
+  "notes": [
+    "The binary name kworker imitates a kernel worker thread, so a quick look at the process list may miss it.",
+    "The archive from #4 was unpacked in #6, but the program started was the separate kworker binary from #5; the archive may be a spare copy.",
+    "No command was mistyped or repeated and the sequence never reacts to a reply, which suggests a script rather than a person typing."
+  ],
+  "recommendations": [
+    "Alert on processes named like kernel threads (kworker, kthreadd) whose binary lives in /tmp or a home directory.",
+    "Alert on outbound connections to common mining pool ports such as 3333 and on stratum traffic.",
+    "Alert when a file downloaded with wget or curl into /tmp is made executable and started within minutes."
+  ]
+}

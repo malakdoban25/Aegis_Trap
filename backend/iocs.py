@@ -262,10 +262,12 @@ def _base64_blobs(text):
             yield decoded[:MAX_INPUT]
 
 
-def extract(command):
-    """IOCs seen in one command line, deduplicated, in first-seen order."""
+def extract(command, decode_base64=True):
+    """IOCs seen in one command line, deduplicated, in first-seen order.
+    decode_base64=False only looks at the text as written (used to check the
+    report model's prose, where long words are not base64 blobs)."""
     if not isinstance(command, str):
         return []
     out = _Collector()
-    _scan(command[:MAX_INPUT], "command", out, 0)
+    _scan(command[:MAX_INPUT], "command", out, 0 if decode_base64 else MAX_DEPTH)
     return out.items
