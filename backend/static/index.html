@@ -1,66 +1,62 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="theme-dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Aegis-Trap Dashboard</title>
+  <title>Aegis-Trap console</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
-<body>
-  <header class="hero">
-    <div class="hero-inner">
-      <div class="hero-top">
-        <svg class="mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-          <path d="M20 3 34 8.5v10.2c0 8.6-5.6 15.4-14 18.3C11.600 34.100 6 27.300 6 18.700V8.500L20 3Z" fill="#F2A93B" fill-opacity=".18" stroke="#F2A93B" stroke-width="2" stroke-linejoin="round"/>
-          <path d="M13 21.500 17.500 17 13 12.500M20.500 22h7" stroke="#fff" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        <div>
-          <h1>Aegis-Trap</h1>
-          <span class="subtitle">SSH honeypot analyst dashboard</span>
-        </div>
-        <span id="feed" class="feed off">Live feed: connecting</span>
-      </div>
-      <div class="totals" aria-label="Totals for the sessions in the list">
-        <div class="total"><div class="num" id="stat-sessions">0</div><div class="lbl">Sessions</div></div>
-        <div class="total liveTile" id="tile-live"><div class="num" id="stat-live">0</div><div class="lbl">Connected now</div></div>
-        <div class="total"><div class="num" id="stat-commands">0</div><div class="lbl">Commands captured</div></div>
-        <div class="total"><div class="num" id="stat-countries">0</div><div class="lbl">Countries</div></div>
-      </div>
+<body class="is-empty">
+  <header class="top">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="M16 3 27 7.500v8.200c0 6.900-4.500 12.300-11 14.600C9.500 28 5 22.600 5 15.700V7.500L16 3Z"/>
+        <path d="m11 17.500 3.500-3.500L11 10.500M17 18h5" stroke-linecap="round"/>
+      </svg>
+      <span class="wm">AEGIS<b>-TRAP</b></span>
     </div>
+    <dl class="health">
+      <div><dt>Live feed</dt><dd><span id="feed-dot" class="dot"></span><span id="feed">connecting</span></dd></div>
+      <div><dt>Connected now</dt><dd class="num" id="stat-live">0</dd></div>
+      <div><dt>Sessions</dt><dd class="num" id="stat-sessions">0</dd></div>
+      <div><dt>Commands</dt><dd class="num" id="stat-commands">0</dd></div>
+    </dl>
+    <button id="theme" class="icon-btn" type="button" aria-label="Switch between dark and light theme">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16Z" fill="currentColor"/></svg>
+    </button>
   </header>
 
-  <main class="layout">
-    <aside class="panel library">
-      <div class="panel-head">
-        <h2>Sessions</h2>
-        <span class="count" id="library-count"></span>
-      </div>
+  <div class="body">
+    <aside class="lib" aria-label="Session library">
+      <div class="lib-head"><h2>Sessions</h2><span id="library-count"></span></div>
       <label class="search">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.500"/><path d="m10.500 10.500 3 3"/></svg>
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/></svg>
         <input id="ip-filter" type="search" placeholder="Filter by attacker IP" autocomplete="off" aria-label="Filter sessions by attacker IP">
       </label>
-      <ul id="session-list" class="session-list"></ul>
-      <div class="library-foot"><button id="load-more" class="btn quiet" hidden>Load older sessions</button></div>
-      <p id="library-empty" class="muted" hidden>No sessions yet.</p>
+      <ol id="session-list" class="lib-list"></ol>
+      <p id="library-empty" class="lib-empty" hidden>No sessions yet. They appear here as soon as someone logs in.</p>
+      <div class="lib-foot"><span>Newest first</span><button id="load-more" class="linkbtn" type="button" hidden>Load older</button></div>
     </aside>
 
-    <section id="detail" class="detail">
-      <div class="panel placeholder">
-        <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
-          <path d="M20 3 34 8.500v10.200c0 8.600-5.600 15.400-14 18.300C11.600 34.100 6 27.300 6 18.700V8.500L20 3Z" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round"/>
-          <path d="M13 21.500 17.500 17 13 12.500M20.500 22h7" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"/>
+    <main id="detail" class="main">
+      <div class="empty">
+        <svg class="ic big" viewBox="0 0 32 32" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M16 3 27 7.500v8.200c0 6.900-4.500 12.300-11 14.600C9.500 28 5 22.600 5 15.700V7.500L16 3Z"/>
+          <path d="m11 17.500 3.500-3.500L11 10.500M17 18h5"/>
         </svg>
         <h2>No session selected</h2>
-        <p class="muted">Pick a session from the list. New sessions appear there live.</p>
+        <p>Pick a session on the left. New sessions appear there live.</p>
       </div>
-    </section>
-  </main>
+    </main>
+
+    <aside id="rail" class="rail" aria-label="Evidence" hidden></aside>
+  </div>
 
   <footer class="credits">
     <!-- Required by the DB-IP Lite licence (CC BY 4.0). -->
     <a href="https://db-ip.com" rel="noopener noreferrer" target="_blank">IP Geolocation by DB-IP</a>
-    <span class="muted">· locations show the last network hop (VPN, Tor, cloud server), not the person</span>
+    · locations show the last network hop (VPN, Tor, cloud server), not the person
   </footer>
 </body>
 </html>

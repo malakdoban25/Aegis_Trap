@@ -286,6 +286,19 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(summary["max_danger"], "high")      # fallback rows don't count
         self.assertEqual([t["stage"] for t in summary["tactics"]], ["execution"])
 
+    def test_library_peak_danger(self):
+        low = {**GOOD, "danger": "low"}
+        answers = {"a": json.dumps(low), "b": json.dumps(GOOD), "c": "not json"}
+        for sid in ("s1", "s2"):
+            db.store_event(self.conn, {"type": "session_start", "session_id": sid, "mode": "shell",
+                                       "timestamp": "2026-11-05T10:00:00", "src_ip": "10.0.0.5"})
+        for seq, cmd in enumerate("abc", start=1):
+            store_command(self.conn, "s1", seq, cmd)
+        store_command(self.conn, "s2", 1, "id")
+        self.worker(model_id="m1", predict=lambda c: answers.get(c, "not json")).run_once()
+        peaks = {r["session_id"]: r["max_danger"] for r in db.list_sessions(self.conn)}
+        self.assertEqual(peaks, {"s1": "high", "s2": None})   # fallback rows don't count
+
     def test_crash_in_code_moves_on(self):
         store_command(self.conn, "s1", 1, "first")
         store_command(self.conn, "s1", 2, "second")

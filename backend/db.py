@@ -199,7 +199,31 @@ def list_sessions(conn, ip: str = None, limit: int = 100, offset: int = 0) -> li
     sql += " ORDER BY start_time DESC LIMIT ? OFFSET ?"
     args += [limit, offset]
     with _lock:  # one shared connection: reads wait for the writer too
-        return [_decode(r) for r in conn.execute(sql, args)]
+        rows = [_decode(r) for r in conn.execute(sql, args)]
+        peaks = _max_dangers(conn, [r["session_id"] for r in rows])
+    for r in rows:
+        r["max_danger"] = peaks.get(r["session_id"])
+    return rows
+
+
+def _max_dangers(conn, sids: list) -> dict:
+    """Highest danger per session (the library's colour stripe). Same rule as
+    _summary(): only "ok" model answers with a valid danger count."""
+    peaks = {}
+    if not sids:
+        return peaks
+    marks = ",".join("?" * len(sids))
+    for sid, raw in conn.execute(f"SELECT session_id, insight FROM commands "
+                                 f"WHERE insight IS NOT NULL AND session_id IN ({marks})", sids):
+        rec = _decode_insight(raw)
+        if not isinstance(rec, dict) or rec.get("status") != "ok":
+            continue
+        danger = rec.get("danger")
+        if danger in insight_schema.DANGERS and (
+                sid not in peaks or insight_schema.DANGERS.index(danger)
+                > insight_schema.DANGERS.index(peaks[sid])):
+            peaks[sid] = danger
+    return peaks
 
 
 def get_session(conn, sid: str):
