@@ -617,6 +617,22 @@ class WorkerModelTests(unittest.TestCase):
         self.assertEqual([self.insight("s1", n)["status"] for n in (1, 2)], ["ok", "ok"])
         self.assertEqual(calls, ["a", "a", "a", "b"])
 
+    def test_live_commands_before_backlog(self):
+        store_command(self.conn, "old", 1, "a")
+        store_command(self.conn, "old", 2, "b")
+
+        def predict(cmd):
+            if cmd == "a":                                   # a live command arrives meanwhile
+                store_command(self.conn, "new", 2, "d")
+            return GOOD
+        w = self.worker(predict)
+        w._backlog_end = w._live_rowid = db.max_command_rowid(self.conn)   # what start() does
+        store_command(self.conn, "new", 1, "c")
+        self.assertEqual(w.run_once(), 4)
+        self.assertEqual([(e["session_id"], e["seq"]) for e in self.events],
+                         [("new", 1), ("old", 1), ("new", 2), ("old", 2)])
+        self.assertEqual(w.run_once(), 0)
+
     def test_model_error_gets_fallback(self):
         def predict(cmd):
             raise insight_model.ModelError("too long")

@@ -3,7 +3,9 @@ Background insight worker (Phase 5.2).
 
 Picks up stored commands that have no insight yet, one at a time, in the order
 they were stored (rowid): live `command` events and commands that only arrived
-with `session_end`. For each it writes one record into commands.insight:
+with `session_end`. Commands stored since the backend started go before older
+waiting rows (the backlog), so a live session is never stuck behind old ones.
+For each it writes one record into commands.insight:
 
     {"status": "pending" | "ok" | "fallback", "model": MODEL_ID or null,
      "intent": ..., "effect": ..., "stage": ..., "danger": ...,   (null while pending)
@@ -35,7 +37,6 @@ import iocs
 
 log = logging.getLogger("aegis.insight")
 POLL_SECONDS = 5.0        # also picks up rows written by tools/rebuild_db.py
-BATCH = 50
 
 
 def normalize(command):
@@ -98,7 +99,13 @@ class InsightWorker:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread = None
-        self._last_rowid = 0
+        # Commands stored after start() are live and go first, oldest first; rows that
+        # were already waiting (e.g. old "pending" rows requeued once a model exists)
+        # are the backlog, analyzed when no live command waits. Without start(),
+        # every row counts as live.
+        self._backlog_end = 0       # highest rowid that existed at start()
+        self._live_rowid = 0        # last live row handled
+        self._backlog_rowid = 0     # last backlog row handled
         self._model_down = False
 
     def notify(self):
@@ -108,6 +115,7 @@ class InsightWorker:
     def start(self):
         if self.model_id is not None:
             db.requeue_pending(self.conn)     # a model now exists: analyze old pending rows
+        self._backlog_end = self._live_rowid = db.max_command_rowid(self.conn)
         self._thread = threading.Thread(target=self._run, name="insight-worker", daemon=True)
         self._thread.start()
 
@@ -126,26 +134,38 @@ class InsightWorker:
             self._wake.wait(POLL_SECONDS)
             self._wake.clear()
 
+    def _next_row(self):
+        """(row, is_live): the oldest live command waiting, else the oldest backlog row."""
+        rows = db.commands_to_analyze(self.conn, self._live_rowid, 1)
+        if rows:
+            return rows[0], True
+        rows = db.commands_to_analyze(self.conn, self._backlog_rowid, 1, upto_rowid=self._backlog_end)
+        return (rows[0], False) if rows else (None, False)
+
     def run_once(self):
-        """Analyze everything waiting, oldest first. Returns how many rows were done."""
+        """Analyze everything waiting: live commands first, then the backlog, each
+        oldest first. Returns how many rows were done."""
         done = 0
         while not self._stop.is_set():
-            rows = db.commands_to_analyze(self.conn, self._last_rowid, BATCH)
-            if not rows:
+            row, live = self._next_row()
+            if row is None:
                 return done
-            for row in rows:
-                try:
-                    self._analyze(row)
-                except insight_model.ModelUnavailable as e:
-                    if not self._model_down:
-                        log.warning("insight model unavailable, commands wait in the queue: %s", e)
-                        self._model_down = True
-                    return done                   # same row again at the next notify or poll
-                if self._model_down:
-                    log.warning("insight model reachable again")
-                    self._model_down = False
-                self._last_rowid = row["rowid"]   # never retried in a loop, even if it fails
-                done += 1
+            try:
+                self._analyze(row)
+            except insight_model.ModelUnavailable as e:
+                if not self._model_down:
+                    log.warning("insight model unavailable, commands wait in the queue: %s", e)
+                    self._model_down = True
+                return done                       # same row again at the next notify or poll
+            if self._model_down:
+                log.warning("insight model reachable again")
+                self._model_down = False
+            # never retried in a loop, even if it fails
+            if live:
+                self._live_rowid = row["rowid"]
+            else:
+                self._backlog_rowid = row["rowid"]
+            done += 1
         return done
 
     def _analyze(self, row):

@@ -1,6 +1,13 @@
-# Starts the lab: backend (dashboard + event receiver) and honeypot, each in its own window.
-# Run from the repo root:   powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1
-# Stop: close the two windows (or Ctrl+C in each).
+# Starts the lab: backend (dashboard + event receiver) and honeypot, each in its own window,
+# and with -Model also the insight model (llama-server) in a third window.
+# Run from the repo root:
+#   powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1
+#   powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1 -Model finetuning\model-Q4_K_M.gguf -LlamaServer C:\path\to\llama-server.exe
+# Without -Model, insights stay "pending". Stop: close the windows (or Ctrl+C in each).
+param(
+    [string]$Model = "",                    # GGUF file: starts llama-server and turns insights on
+    [string]$LlamaServer = "llama-server"   # llama-server.exe path, or its name if it is on PATH
+)
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -18,9 +25,40 @@ if (-not (Test-Path (Join-Path $Root "Honeypot\server.key"))) {
     exit 1
 }
 
+# 0. Insight model: llama-server on 127.0.0.1:8080, same settings as the CPU evaluation (notebook B4)
+$ModelEnv = ""
+if ($Model) {
+    $ModelPath = (Resolve-Path $Model -ErrorAction SilentlyContinue).Path
+    if (-not $ModelPath) { Write-Host "Model file not found: $Model" -ForegroundColor Red; exit 1 }
+    $ModelEnv = "`$env:AEGIS_MODEL_PATH='$ModelPath'; "
+    if (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue) {
+        Write-Host "Port 8080 is already in use: assuming llama-server is running there with $ModelPath" -ForegroundColor Yellow
+    } else {
+        $Exe = (Get-Command $LlamaServer -ErrorAction SilentlyContinue).Source
+        if (-not $Exe) {
+            Write-Host "llama-server not found: $LlamaServer" -ForegroundColor Red
+            Write-Host "  Pass its path, e.g. -LlamaServer C:\Users\<you>\aegis\llama.cpp\llama-server.exe"
+            exit 1
+        }
+        Start-Process powershell -WorkingDirectory $Root -ArgumentList @(
+            "-NoExit", "-Command",
+            "`$host.UI.RawUI.WindowTitle='Aegis model'; & '$Exe' -m '$ModelPath' -c 2048 -np 1 --host 127.0.0.1 --port 8080")
+    }
+    # /health answers 503 while the model loads, 200 when ready (up to 120 s).
+    $ok = $false
+    for ($i = 0; $i -lt 240; $i++) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8080/health" -TimeoutSec 2 | Out-Null
+            $ok = $true; break
+        } catch { Start-Sleep -Milliseconds 500 }
+    }
+    if (-not $ok) { Write-Host "Model did not load: check the 'Aegis model' window." -ForegroundColor Red; exit 1 }
+    Write-Host "Model up:    http://127.0.0.1:8080/ ($ModelPath)" -ForegroundColor Green
+}
+
 # 1. Backend on 127.0.0.1:8000
 Start-Process powershell -WorkingDirectory $Root -ArgumentList @(
-    "-NoExit", "-Command", "`$host.UI.RawUI.WindowTitle='Aegis backend'; & '$Py' backend\app.py")
+    "-NoExit", "-Command", "`$host.UI.RawUI.WindowTitle='Aegis backend'; $ModelEnv& '$Py' backend\app.py")
 
 # Wait until it answers (up to 20 s) so no early event is lost.
 $ok = $false

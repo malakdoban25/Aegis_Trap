@@ -259,12 +259,19 @@ def _get_session(conn, sid: str):
 
 # ---- insight worker ----------------------------------------------------------
 
-def commands_to_analyze(conn, after_rowid: int, limit: int) -> list:
+def commands_to_analyze(conn, after_rowid: int, limit: int, upto_rowid=None) -> list:
     """Commands without an insight, in the order they were stored."""
+    upper = -1 if upto_rowid is None else upto_rowid      # -1: no upper bound
     with _lock:
         return [dict(r) for r in conn.execute(
             "SELECT rowid, session_id, seq, command FROM commands "
-            "WHERE rowid > ? AND insight IS NULL ORDER BY rowid LIMIT ?", (after_rowid, limit))]
+            "WHERE rowid > ? AND (? < 0 OR rowid <= ?) AND insight IS NULL ORDER BY rowid LIMIT ?",
+            (after_rowid, upper, upper, limit))]
+
+
+def max_command_rowid(conn) -> int:
+    with _lock:
+        return conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM commands").fetchone()[0]
 
 
 def save_insight(conn, sid: str, seq: int, record: dict) -> None:
