@@ -45,7 +45,7 @@ MAX_PROMPT_CHARS = 30000        # ~8k tokens of English-like text; longer briefs
 
 BEGIN, END = "=== SESSION DATA START ===", "=== SESSION DATA END ==="
 
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2          # v2 (2026-12-12): shorter answer (at most 5 phases, 3 techniques, 3 notes, 3 detections)
 REPORT_PROMPT = f"""\
 You are a security analyst writing a threat report about one session on an SSH honeypot. The honeypot is a simulation: it answers with prepared text and executes nothing. Describe what the attacker tried and what it would do on a real Ubuntu 22.04 server; never claim that something really happened on this machine.
 
@@ -61,13 +61,13 @@ Facts and rules:
 - Loopback, private and metadata addresses (listed as internal) are context, not indicators.
 
 Return one JSON object with these keys in this order:
-- summary: 2 to 4 sentences for a busy analyst.
-- phases: the attack as 1 to 8 consecutive phases. Each has: title (a few words), first_seq, last_seq, story (1 to 3 sentences: what the attacker did and why), kill_chain_phase (one of reconnaissance, weaponization, delivery, exploitation, installation, command-and-control, actions-on-objectives), techniques (0 to 6 MITRE ATT&CK Enterprise techniques, each with id such as T1105 or T1059.004, name, evidence_seqs).
+- summary: 2 or 3 sentences for a busy analyst.
+- phases: the attack as 1 to 5 consecutive phases; group related commands into one phase. Each has: title (a few words), first_seq, last_seq, story (1 or 2 sentences: what the attacker did and why), kill_chain_phase (one of reconnaissance, weaponization, delivery, exploitation, installation, command-and-control, actions-on-objectives), techniques (0 to 3 MITRE ATT&CK Enterprise techniques, each with id such as T1105 or T1059.004, its official name, evidence_seqs).
 - intent_label: one of {", ".join(report_schema.INTENT_LABELS)}.
-- intent_explanation: 1 to 3 sentences.
-- risk_explanation: 1 to 3 sentences on what these actions would mean on a real server.
-- notes: 0 to 5 short observations an analyst should know (unusual behaviour, mistakes, signs of a script or a person).
-- recommendations: 0 to 6 short detection or hardening ideas for real servers, each tied to behaviour in this session.
+- intent_explanation: 1 or 2 sentences.
+- risk_explanation: 1 or 2 sentences on what these actions would mean on a real server.
+- notes: 0 to 3 short observations an analyst should know (unusual behaviour, mistakes, signs of a script or a person).
+- recommendations: 0 to 3 short detection or hardening ideas for real servers, each tied to behaviour in this session.
 
 Output only the JSON object."""
 

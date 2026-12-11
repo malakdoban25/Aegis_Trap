@@ -4,7 +4,7 @@ answer before anything is stored (CLAUDE.md "Local report model").
 
 The model answers with ONE JSON object, keys in this order:
 
-    summary              2-4 sentences
+    summary              2-3 sentences
     phases[]             {title, first_seq, last_seq, story, kill_chain_phase,
                           techniques[] {id, name, evidence_seqs[]}}
     intent_label         one of INTENT_LABELS
@@ -64,13 +64,14 @@ INTENT_LABELS = {
 }
 KEYS = ("summary", "phases", "intent_label", "intent_explanation", "risk_explanation",
         "notes", "recommendations")
-LIMITS = {"summary": 900, "title": 80, "story": 600, "technique_name": 120,
-          "intent_explanation": 600, "risk_explanation": 600, "note": 300, "recommendation": 300}
-MAX_PHASES = 8
-MAX_TECHNIQUES = 6           # per phase
+# Shortened 2026-12-12 (Malak): output tokens are ~90% of the report time on CPU.
+LIMITS = {"summary": 600, "title": 80, "story": 350, "technique_name": 120,
+          "intent_explanation": 400, "risk_explanation": 400, "note": 300, "recommendation": 300}
+MAX_PHASES = 5
+MAX_TECHNIQUES = 3           # per phase
 MAX_EVIDENCE = 12            # seqs per technique
-MAX_NOTES = 5
-MAX_RECOMMENDATIONS = 6
+MAX_NOTES = 3
+MAX_RECOMMENDATIONS = 3
 TECHNIQUE_ID = re.compile(r"^T\d{4}(?:\.\d{3})?$")
 
 
@@ -321,11 +322,15 @@ def validate(output, brief, techniques):
         if not isinstance(items, list):
             problems.append(f"{key}: not a list")
             continue
+        seen = set()
         for n, item in enumerate(items[:cap], start=1):
             text, why = check_text(item, brief, techniques, limit)
+            if not why and " ".join(text.lower().split()) in seen:
+                why = "repeats an earlier item"
             if why:
                 problems.append(f"{key} {n}: {why}")
             else:
+                seen.add(" ".join(text.lower().split()))
                 report[key].append(text)
         if len(items) > cap:
             problems.append(f"{key}: more than {cap}, extra ones dropped")

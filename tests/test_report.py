@@ -222,12 +222,11 @@ class Checks(unittest.TestCase):
         a = good_answer()
         a["phases"][1]["techniques"] = [
             {"id": "T1059.006", "name": "Run a binary in the background", "evidence_seqs": [4]},
-            {"id": "T1059.004", "name": "Unix Shell", "evidence_seqs": [4]},
             {"id": "T1036.005", "name": "Masquerading", "evidence_seqs": [4]},          # parent name: ok
             {"id": "T1496.001", "name": "Resource Hijacking: Compute Hijacking", "evidence_seqs": [4]}]
         r = self.check(a)
         self.assertEqual([t["id"] for t in r["report"]["phases"][1]["techniques"]],
-                         ["T1059.004", "T1036.005", "T1496.001"])
+                         ["T1036.005", "T1496.001"])
         self.assertTrue(any("T1059.006 does not match" in p for p in r["problems"]))
 
     def test_technique_in_prose_checked(self):
@@ -271,13 +270,32 @@ class Checks(unittest.TestCase):
 
     def test_markdown_neutralized(self):
         a = good_answer()
-        a["notes"] = ["# Heading attempt", "| table | row |", "1. numbered", "```", "**bold** and `code`\nnext"]
+        a["notes"] = ["# Heading attempt", "| table | row |", "1. numbered"]
         notes = self.check(a)["report"]["notes"]
         self.assertEqual(notes[0], "Heading attempt")
         self.assertFalse(notes[1].startswith("|"))
         self.assertEqual(notes[2], "numbered")
+        a["notes"] = ["```", "**bold** and `code`\nnext"]
+        notes = self.check(a)["report"]["notes"]
         self.assertNotIn("```", "".join(notes))
         self.assertEqual(notes[-1], "bold and 'code' next")
+
+    def test_repeated_note_dropped(self):
+        # seen from the 2B test model: the same note twice
+        a = good_answer()
+        a["notes"] = ["The wallet is not an IP.", "Something else.", "The  wallet is not an IP."]
+        r = self.check(a)
+        self.assertEqual(r["report"]["notes"], ["The wallet is not an IP.", "Something else."])
+        self.assertIn("notes 3: repeats an earlier item", r["problems"])
+
+    def test_new_caps(self):
+        a = good_answer()
+        a["notes"] = [f"Note {n}." for n in range(5)]
+        a["phases"] = a["phases"] * 3                                   # 6 phases
+        r = self.check(a)
+        self.assertEqual(len(r["report"]["notes"]), 3)
+        self.assertEqual(len(r["report"]["phases"]), 5)
+        self.assertEqual(r["status"], "partial")
 
     def test_seq_citation_at_start_kept(self):
         a = good_answer()
