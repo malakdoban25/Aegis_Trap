@@ -363,6 +363,10 @@ function insightBlock(rec, st) {
   field("ins-s", "Stage", sdd);
   const ddd = el("dd");
   ddd.append(sevBadge(rec.danger, true));
+  const rules = Array.isArray(rec.danger_rules) ? rec.danger_rules.filter(r => typeof r === "string") : [];
+  if (rules.length && DANGERS.includes(rec.model_danger)) {
+    ddd.append(el("span", "dg-rule", `Raised from ${rec.model_danger} by rule: ${rules.join(", ")}`));
+  }
   field("ins-d", "Danger", ddd);
   dl.append(el("p", "ins-src", `Written by the insight model${rec.model ? ` (${rec.model})` : ""}. Treat as an opinion, not a fact.`));
   return dl;

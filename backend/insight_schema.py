@@ -59,10 +59,13 @@ FALLBACK = {
 }
 
 
-# The fixed system prompt (Phase 5.4 labeling, 5.5 baseline, 5.6 training rows,
-# 5.7 inference). It must stay byte-identical across all of them: changing it
-# after labeling means relabeling and retraining. Bump PROMPT_VERSION on any
-# edit and store it in each dataset row's meta.
+# The fixed system prompt (Phase 5.4 labeling, 5.5 baseline, 5.6 dataset rows).
+# It must stay byte-identical across all of them: changing it after labeling
+# means relabeling. Bump PROMPT_VERSION on any edit and store it in each
+# dataset row's meta.
+# The fine-tuned model was trained and runs with a short prompt instead
+# (notebook "short" mode: the model learned these rules from the labels);
+# that prompt is backend/prompt_config.json, used by insight_model.py.
 # Based on Malak's analyzer spec (Downloads/message.txt); differences: the danger
 # and stealth/defense-impairment wording follows the tie-break rules decided
 # 2026-11-05 (CLAUDE.md), plus an explicit anti-injection sentence and the

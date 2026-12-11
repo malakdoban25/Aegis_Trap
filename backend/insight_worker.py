@@ -7,18 +7,27 @@ with `session_end`. For each it writes one record into commands.insight:
 
     {"status": "pending" | "ok" | "fallback", "model": MODEL_ID or null,
      "intent": ..., "effect": ..., "stage": ..., "danger": ...,   (null while pending)
+     "model_danger": the model's own danger or null, "danger_rules": [...],
      "tactic_id": "TA0002" or null, "iocs": [...]}
 
 and calls publish(event) with an `insight` event for the dashboard.
 
+danger is the final danger: for valid model answers, max(model, rule-based floor)
+(danger_floor.py, Malak 2026-12-11). danger_rules names the floor rules that raised
+it ([] when the model's own danger stands). The cache keeps the model's answer, so
+a floor change applies without asking the model again.
+
 /events never waits for it: the endpoint only stores the command and calls
 notify(). The model call runs outside the database lock. A crash on one
 command is logged, that command gets a fallback record, and the worker moves on.
+When llama-server is down (ModelUnavailable) nothing is written: the command
+stays queued and the worker tries again at the next notify or poll.
 """
 
 import logging
 import threading
 
+import danger_floor
 import db
 import insight_model
 import insight_schema
@@ -44,6 +53,11 @@ def _model_fields(command, model_id, predict, conn):
         return cached["status"], cached["fields"]
     try:
         fields = insight_schema.validate(predict(command))
+    except insight_model.ModelUnavailable:
+        raise                                  # not this command's fault: retry later, cache nothing
+    except insight_model.ModelError as e:
+        log.warning("model could not analyze a command: %s", e)
+        fields = None
     except Exception:
         log.exception("model failed")
         fields = None
@@ -58,6 +72,10 @@ def build_record(command, conn, model_id=None, predict=None):
     record = {"status": status, "model": model_id}
     for key in insight_schema.KEYS:
         record[key] = fields[key] if fields else None
+    record["model_danger"], record["danger_rules"] = record["danger"], []
+    if status == "ok":
+        record["danger"], rules = danger_floor.apply_floor(command, fields["danger"])
+        record["danger_rules"] = rules
     record["tactic_id"] = insight_schema.tactic_id(record["stage"]) if status == "ok" else None
     record["iocs"] = iocs.extract(command)
     return record
@@ -66,7 +84,8 @@ def build_record(command, conn, model_id=None, predict=None):
 def _error_record(model_id):
     record = {"status": "fallback", "model": model_id}
     record.update(insight_schema.FALLBACK)
-    record.update({"tactic_id": None, "iocs": []})
+    record.update({"model_danger": insight_schema.FALLBACK["danger"], "danger_rules": [],
+                   "tactic_id": None, "iocs": []})
     return record
 
 
@@ -80,6 +99,7 @@ class InsightWorker:
         self._stop = threading.Event()
         self._thread = None
         self._last_rowid = 0
+        self._model_down = False
 
     def notify(self):
         """Called after a command or session_end is stored. Never blocks."""
@@ -114,8 +134,17 @@ class InsightWorker:
             if not rows:
                 return done
             for row in rows:
+                try:
+                    self._analyze(row)
+                except insight_model.ModelUnavailable as e:
+                    if not self._model_down:
+                        log.warning("insight model unavailable, commands wait in the queue: %s", e)
+                        self._model_down = True
+                    return done                   # same row again at the next notify or poll
+                if self._model_down:
+                    log.warning("insight model reachable again")
+                    self._model_down = False
                 self._last_rowid = row["rowid"]   # never retried in a loop, even if it fails
-                self._analyze(row)
                 done += 1
         return done
 
@@ -123,6 +152,8 @@ class InsightWorker:
         sid, seq = row["session_id"], row["seq"]
         try:
             record = build_record(row["command"], self.conn, self.model_id, self.predict)
+        except insight_model.ModelUnavailable:
+            raise
         except Exception:
             log.exception("insight failed for %s #%s", sid, seq)
             record = _error_record(self.model_id)
