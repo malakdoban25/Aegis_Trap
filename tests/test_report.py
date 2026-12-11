@@ -326,6 +326,7 @@ class Render(unittest.TestCase):
         self.assertEqual(len(rows), 2 + 3)               # header, separator, 3 techniques
         self.assertEqual(rows, list(range(rows[0], rows[0] + len(rows))))   # one table, no gaps
         self.assertNotIn("AI-written", md)
+        self.assertNotIn("How this report was made", md)
 
     def test_at_a_glance(self):
         s, b = miner_brief()

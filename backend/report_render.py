@@ -10,8 +10,9 @@ Code writes the facts: session overview, login activity, the key commands,
 the tactics the insight model saw, the IOC list (defanged like the dashboard)
 and the risk level (highest final danger). The model writes the summary, the
 phase stories, the technique choice, intent, risk explanation, notes and
-recommendations; its #seq and IOC<n> citations are filled in here. The footer
-says which sections the model wrote.
+recommendations; its #seq and IOC<n> citations are filled in here. The report
+carries no provenance footer (Malak, 2026-12-12); what the checks dropped stays
+in validate()'s "problems" for the worker to log and store.
 
 Attacker text (commands, user names, passwords, paths) goes through
 report_brief.clean(): one line, hidden characters tagged, backticks shown as
@@ -336,23 +337,6 @@ def render(session, brief, result=None, meta=None, techniques=None):
     md += _ai_list("## 9. Recommended detections", _ai(result, "recommendations"),
                    brief, meta, result)
 
-    model = meta.get("model") or "none"
-    md += ["## How this report was made",
-           "- Written by code from the stored session: the line under the title (except the intent), "
-           "sections 2, 3 and 6, the key commands in section 4, the insight model's tactics in "
-           "section 5 and the risk level in section 7.",
-           f"- Written by a local language model ({report_brief.clean(model, 120, break_tokens=False)}) "
-           "from a trimmed brief: sections 1, 8 and 9, the phase titles, stories and techniques in "
-           "sections 4 and 5, and the intent and both explanations in section 7. The model never saw the honeypot's "
-           "replies. Code checked that every command number, IOC id and technique ID it cites exists "
-           "and that any address, URL or hash in its text appears in the session.",
-           "- Stage and danger per command come from the fine-tuned insight model and can be wrong. "
-           "The ATT&CK and Kill Chain mapping is approximate.",
-           f"- In attacker text, a backtick is shown as {BACKTICK} and hidden characters as tags such as [ESC]."]
-    if problems:
-        md.append("- Dropped by the checks: " + "; ".join(
-            report_brief.clean(p, 200, break_tokens=False) for p in problems[:20])
-            + (f"; and {len(problems) - 20} more" if len(problems) > 20 else ""))
     # Blank line between blocks, none between the items of one list or the rows
     # of one table (the dashboard starts a new list/table after a blank line).
     return "\n\n".join(md).replace("\n\n- ", "\n- ").replace("\n\n|", "\n|") + "\n"
