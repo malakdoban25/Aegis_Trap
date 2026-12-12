@@ -107,7 +107,7 @@ class ReportWorker:
         session = db.get_session(self.conn, sid)
         if session is None:
             return 0
-        brief = report_brief.build(session)
+        brief = report_model.fit_brief(session)
         result, info, note = None, {}, None
         if not self.url:
             note = "no report model is configured (AEGIS_REPORT_URL is not set)."

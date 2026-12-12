@@ -3,3 +3,4 @@ backend/aegis.db*
 backend/geoip/
 .venv/
 backend/attack/
+report_runs/

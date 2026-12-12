@@ -139,7 +139,7 @@ def main(argv=None):
         ap.error("give a session_id or --playbook NAME")
 
     session = playbook_session(args.playbook) if args.playbook else stored_session(args.session_id, args.db)
-    brief = report_brief.build(session)
+    brief = report_model.fit_brief(session)
     if args.brief:
         text = brief["text"] + "\n"
     else:

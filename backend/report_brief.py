@@ -35,7 +35,7 @@ MAX_COMMAND_CHARS = 200        # per command in the brief
 MAX_INTENT_CHARS = 200         # same cap as the insight schema
 MAX_VALUE_CHARS = 120          # per IOC value in the brief
 MAX_USERNAMES = 10
-MAX_BRIEF_COMMANDS = 60        # first guess; tuned by measuring (step 6)
+MAX_BRIEF_COMMANDS = 40        # step 6: a real 500-command session at 60 needed 6,141 prompt tokens, at 40 5,117
 KEEP_FIRST = 10
 KEEP_LAST = 5
 MAX_BRIEF_IOCS = 40
@@ -332,7 +332,7 @@ def _login_lines(session):
             f"- rejected user names: {names(rejected)}"]
 
 
-def build(session, max_commands=MAX_BRIEF_COMMANDS):
+def build(session, max_commands=MAX_BRIEF_COMMANDS, max_iocs=MAX_BRIEF_IOCS):
     """The brief for one session (a dict from db.get_session):
         text      what the model reads
         facts     command_facts(session)
@@ -353,13 +353,13 @@ def build(session, max_commands=MAX_BRIEF_COMMANDS):
              f"- files uploaded over SFTP: {len(uploads)}",
              "LOGINS", *_login_lines(session),
              "IOCS (cite them only as IOC1, IOC2, ...)"]
-    for item in found[:MAX_BRIEF_IOCS]:
+    for item in found[:max_iocs]:
         where = f"#{item['first_seq']}" if item.get("first_seq") is not None else item["source"]
         via = " (decoded from base64)" if item.get("source") == "base64" else ""
         lines.append(f"{item['id']} {item['type']}, first seen {where}{via}: "
                      f"{clean(defang(item), MAX_VALUE_CHARS)}")
-    if len(found) > MAX_BRIEF_IOCS:
-        lines.append(f"({len(found) - MAX_BRIEF_IOCS} more IOCs not listed)")
+    if len(found) > max_iocs:
+        lines.append(f"({len(found) - max_iocs} more IOCs not listed)")
     if not found:
         lines.append("none")
     if context:

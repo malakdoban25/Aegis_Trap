@@ -1,12 +1,17 @@
 # Starts the lab: backend (dashboard + event receiver) and honeypot, each in its own window,
-# and with -Model also the insight model (llama-server) in a third window.
+# with -Model also the insight model (llama-server, port 8080) and with -ReportModel the
+# threat-report model (llama-server, port 8081), each in its own window.
 # Run from the repo root:
 #   powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1
 #   powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1 -Model finetuning\model-Q4_K_M.gguf -LlamaServer C:\path\to\llama-server.exe
-# Without -Model, insights stay "pending". Stop: close the windows (or Ctrl+C in each).
+#   ... -ReportModel C:\path\to\Qwen3.5-2B-Q4_K_M.gguf [-ReportServer C:\path\to\llama-server.exe]
+# Without -Model, insights stay "pending"; without -ReportModel, reports hold only the
+# code-written sections. Stop: close the windows (or Ctrl+C in each).
 param(
     [string]$Model = "",                    # GGUF file: starts llama-server and turns insights on
-    [string]$LlamaServer = "llama-server"   # llama-server.exe path, or its name if it is on PATH
+    [string]$LlamaServer = "llama-server",  # llama-server.exe path, or its name if it is on PATH
+    [string]$ReportModel = "",              # GGUF file: starts the report llama-server and turns AI reports on
+    [string]$ReportServer = ""              # llama-server.exe for the report model (default: -LlamaServer)
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,35 +30,49 @@ if (-not (Test-Path (Join-Path $Root "Honeypot\server.key"))) {
     exit 1
 }
 
-# 0. Insight model: llama-server on 127.0.0.1:8080, same settings as the CPU evaluation (notebook B4)
-$ModelEnv = ""
-if ($Model) {
-    $ModelPath = (Resolve-Path $Model -ErrorAction SilentlyContinue).Path
-    if (-not $ModelPath) { Write-Host "Model file not found: $Model" -ForegroundColor Red; exit 1 }
-    $ModelEnv = "`$env:AEGIS_MODEL_PATH='$ModelPath'; "
-    if (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue) {
-        Write-Host "Port 8080 is already in use: assuming llama-server is running there with $ModelPath" -ForegroundColor Yellow
+# Starts llama-server in its own window (unless the port already listens) and waits for /health.
+function Start-LlamaServer([string]$Title, [string]$Exe, [string]$Gguf, [int]$Port, [int]$Ctx) {
+    if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
+        Write-Host "Port $Port is already in use: assuming llama-server is running there with $Gguf" -ForegroundColor Yellow
     } else {
-        $Exe = (Get-Command $LlamaServer -ErrorAction SilentlyContinue).Source
-        if (-not $Exe) {
-            Write-Host "llama-server not found: $LlamaServer" -ForegroundColor Red
+        $ExePath = (Get-Command $Exe -ErrorAction SilentlyContinue).Source
+        if (-not $ExePath) {
+            Write-Host "llama-server not found: $Exe" -ForegroundColor Red
             Write-Host "  Pass its path, e.g. -LlamaServer C:\Users\<you>\aegis\llama.cpp\llama-server.exe"
             exit 1
         }
         Start-Process powershell -WorkingDirectory $Root -ArgumentList @(
             "-NoExit", "-Command",
-            "`$host.UI.RawUI.WindowTitle='Aegis model'; & '$Exe' -m '$ModelPath' -c 2048 -np 1 --host 127.0.0.1 --port 8080")
+            "`$host.UI.RawUI.WindowTitle='$Title'; & '$ExePath' -m '$Gguf' -c $Ctx -np 1 --host 127.0.0.1 --port $Port")
     }
     # /health answers 503 while the model loads, 200 when ready (up to 120 s).
-    $ok = $false
     for ($i = 0; $i -lt 240; $i++) {
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8080/health" -TimeoutSec 2 | Out-Null
-            $ok = $true; break
+            Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 2 | Out-Null
+            Write-Host "$Title up: http://127.0.0.1:$Port/ ($Gguf)" -ForegroundColor Green
+            return
         } catch { Start-Sleep -Milliseconds 500 }
     }
-    if (-not $ok) { Write-Host "Model did not load: check the 'Aegis model' window." -ForegroundColor Red; exit 1 }
-    Write-Host "Model up:    http://127.0.0.1:8080/ ($ModelPath)" -ForegroundColor Green
+    Write-Host "Model did not load: check the '$Title' window." -ForegroundColor Red
+    exit 1
+}
+
+# 0a. Insight model: llama-server on 127.0.0.1:8080, same settings as the CPU evaluation (notebook B4)
+$ModelEnv = ""
+if ($Model) {
+    $ModelPath = (Resolve-Path $Model -ErrorAction SilentlyContinue).Path
+    if (-not $ModelPath) { Write-Host "Model file not found: $Model" -ForegroundColor Red; exit 1 }
+    $ModelEnv = "`$env:AEGIS_MODEL_PATH='$ModelPath'; "
+    Start-LlamaServer "Aegis model" $LlamaServer $ModelPath 8080 2048
+}
+
+# 0b. Report model: base Qwen3.5 instruct on 127.0.0.1:8081 (backend/report_model.py)
+if ($ReportModel) {
+    $ReportPath = (Resolve-Path $ReportModel -ErrorAction SilentlyContinue).Path
+    if (-not $ReportPath) { Write-Host "Report model file not found: $ReportModel" -ForegroundColor Red; exit 1 }
+    if (-not $ReportServer) { $ReportServer = $LlamaServer }
+    $ModelEnv += "`$env:AEGIS_REPORT_URL='http://127.0.0.1:8081'; "
+    Start-LlamaServer "Aegis report model" $ReportServer $ReportPath 8081 8192
 }
 
 # 1. Backend on 127.0.0.1:8000
