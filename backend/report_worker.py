@@ -6,8 +6,9 @@ For each ended shell/SFTP session without a report (most recently ended first):
 
   1. wait until the insight worker has reached every command of the session
      (at most INSIGHT_WAIT seconds; then go on with what is there);
-  2. build the brief (report_brief.py) and, if AEGIS_REPORT_URL is set, ask the
-     report model once (report_model.py);
+  2. build the brief (report_brief.py) and ask the report model once: Claude on
+     Amazon Bedrock (report_bedrock.py, the main engine since 2026-12-17) or the
+     local llama-server model (report_model.py, kept as a proof of concept);
   3. check the answer (report_schema.validate) and render the Markdown
      (report_render.py);
   4. store it (sessions.report / report_status / report_info) and publish a
@@ -20,15 +21,21 @@ model only adds to it.
 
 Model not reachable or still loading: the session waits and is retried at the
 next notify or poll, for at most MODEL_WAIT seconds; then the report is written
-without the AI parts. Only one model call runs at a time (CPU).
+without the AI parts. Only one model call runs at a time.
+
+Engine (configured_engine): AEGIS_REPORT_ENGINE = bedrock | local | off; when it is
+not set, bedrock if AEGIS_BEDROCK_MODEL is set, else local if AEGIS_REPORT_URL is
+set, else off (reports hold only the code-written sections).
 """
 
 import datetime
 import logging
+import os
 import threading
 import time
 
 import db
+import report_bedrock
 import report_brief
 import report_model
 import report_render
@@ -38,15 +45,38 @@ log = logging.getLogger("aegis.report")
 POLL_SECONDS = 10.0
 INSIGHT_WAIT = 600.0        # seconds to wait for the insight worker
 MODEL_WAIT = 1800.0         # seconds to keep retrying an unreachable report model
+ENGINES = ("bedrock", "local", "off")
+
+
+def configured_engine():
+    chosen = (os.environ.get("AEGIS_REPORT_ENGINE") or "").strip().lower()
+    if chosen in ENGINES:
+        return chosen
+    if chosen:
+        log.warning("AEGIS_REPORT_ENGINE=%r is not one of %s: reports are off", chosen, ", ".join(ENGINES))
+        return "off"
+    if report_bedrock.MODEL:
+        return "bedrock"
+    return "local" if report_model.REPORT_URL else "off"
 
 
 class ReportWorker:
     def __init__(self, conn, publish=None, url=None, generate=None, clock=time.monotonic,
-                 insight_wait=INSIGHT_WAIT, model_wait=MODEL_WAIT, techniques=None):
+                 insight_wait=INSIGHT_WAIT, model_wait=MODEL_WAIT, techniques=None, engine=None):
         self.conn = conn
         self.publish = publish
-        self.url = report_model.REPORT_URL if url is None else (url or None)
-        self.generate = generate or report_model.generate
+        self.engine = engine or configured_engine()
+        self.url = None
+        if self.engine == "bedrock":
+            self.target = report_bedrock.describe()
+            self.generate = generate or report_bedrock.generate
+        elif self.engine == "local":
+            self.url = report_model.REPORT_URL if url is None else (url or None)
+            self.target = self.url
+            self.generate = generate or report_model.generate
+        else:
+            self.target = None
+            self.generate = generate or report_model.generate
         self.clock = clock
         self.insight_wait = insight_wait
         self.model_wait = model_wait
@@ -65,7 +95,7 @@ class ReportWorker:
         self._wake.set()
 
     def start(self):
-        log.info("report worker started; report model: %s", self.url or "off (AEGIS_REPORT_URL not set)")
+        log.info("report worker started; engine %s, report model: %s", self.engine, self.target or "none")
         self._thread = threading.Thread(target=self._run, name="report-worker", daemon=True)
         self._thread.start()
 
@@ -109,8 +139,10 @@ class ReportWorker:
             return 0
         brief = report_model.fit_brief(session)
         result, info, note = None, {}, None
-        if not self.url:
-            note = "no report model is configured (AEGIS_REPORT_URL is not set)."
+        if not self.target:
+            note = {"bedrock": "no Bedrock model is configured (AEGIS_BEDROCK_MODEL is not set).",
+                    "local": "no report model is configured (AEGIS_REPORT_URL is not set)."
+                    }.get(self.engine, "no report model is configured.")
         else:
             try:
                 answer, info = self.generate(brief["text"], url=self.url)
@@ -142,7 +174,7 @@ class ReportWorker:
             meta = {"generated_at": generated, "ai_note": note,
                     "model": info.get("model") if info else None}
             markdown = report_render.render(session, brief, result, meta, self.techniques)
-        record = {"generated_at": generated, "model_url": self.url, "ai_note": note,
+        record = {"generated_at": generated, "engine": self.engine, "model_url": self.url, "ai_note": note,
                   "prompt_version": report_model.PROMPT_VERSION,
                   "problems": (result or {}).get("problems", []), **(info or {})}
         db.save_report(self.conn, sid, status, markdown, record)

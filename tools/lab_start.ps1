@@ -4,14 +4,18 @@
 # Run from the repo root:
 #   powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1
 #   powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1 -Model finetuning\model-Q4_K_M.gguf -LlamaServer C:\path\to\llama-server.exe
+#   ... -BedrockModel eu.anthropic.claude-sonnet-5-5     threat report by Claude on Amazon Bedrock
+#       (needs AWS credentials from aws configure; every report is billed by AWS)
 #   ... -ReportModel C:\path\to\Qwen3.5-2B-Q4_K_M.gguf [-ReportServer C:\path\to\llama-server.exe]
-# Without -Model, insights stay "pending"; without -ReportModel, reports hold only the
-# code-written sections. Stop: close the windows (or Ctrl+C in each).
+#       threat report by the local model (proof of concept)
+# Without -Model, insights stay "pending"; without -BedrockModel or -ReportModel, reports hold
+# only the code-written sections. Stop: close the windows (or Ctrl+C in each).
 param(
     [string]$Model = "",                    # GGUF file: starts llama-server and turns insights on
     [string]$LlamaServer = "llama-server",  # llama-server.exe path, or its name if it is on PATH
     [string]$ReportModel = "",              # GGUF file: starts the report llama-server and turns AI reports on
-    [string]$ReportServer = ""              # llama-server.exe for the report model (default: -LlamaServer)
+    [string]$ReportServer = "",             # llama-server.exe for the report model (default: -LlamaServer)
+    [string]$BedrockModel = ""              # eu.anthropic.* profile: the report is written by Claude on Bedrock
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,6 +77,17 @@ if ($ReportModel) {
     if (-not $ReportServer) { $ReportServer = $LlamaServer }
     $ModelEnv += "`$env:AEGIS_REPORT_URL='http://127.0.0.1:8081'; "
     Start-LlamaServer "Aegis report model" $ReportServer $ReportPath 8081 8192
+}
+
+# 0c. Report by Claude on Amazon Bedrock (backend/report_bedrock.py), EU profiles only
+if ($BedrockModel) {
+    if ($ReportModel) { Write-Host "Give -BedrockModel or -ReportModel, not both." -ForegroundColor Red; exit 1 }
+    if (-not $BedrockModel.StartsWith("eu.anthropic.")) {
+        Write-Host "-BedrockModel must be an EU inference profile, e.g. eu.anthropic.claude-sonnet-5-5" -ForegroundColor Red
+        exit 1
+    }
+    $ModelEnv += "`$env:AEGIS_REPORT_ENGINE='bedrock'; `$env:AEGIS_BEDROCK_MODEL='$BedrockModel'; "
+    Write-Host "Reports:     Claude on Amazon Bedrock ($BedrockModel, eu-central-1)" -ForegroundColor Green
 }
 
 # 1. Backend on 127.0.0.1:8000

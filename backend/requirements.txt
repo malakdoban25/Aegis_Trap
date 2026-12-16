@@ -3,3 +3,4 @@ fastapi==0.162.0   # tested 2026-10-28, Python 3.14
 uvicorn==0.54.0
 maxminddb==3.2.0  # reads the DB-IP Lite geolocation files (tools/fetch_geoip.py)
 httpx2==2.16.0     # tests only: starlette's TestClient (tests/test_backend.py, test_insight.py)
+anthropic[bedrock]==2.22.0   # threat report by Claude on Amazon Bedrock (backend/report_bedrock.py), 2026-12-17

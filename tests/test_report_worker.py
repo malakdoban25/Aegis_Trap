@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(ROOT, "backend"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 import db               # noqa: E402
+import report_bedrock   # noqa: E402
 import report_model     # noqa: E402
 import report_worker    # noqa: E402
 from test_report import good_answer, insight   # noqa: E402
@@ -59,13 +60,13 @@ class Worker(unittest.TestCase):
         self.calls = 0
         self.answer = json.dumps(good_answer())
 
-    def worker(self, url="http://127.0.0.1:9", generate=None):
+    def worker(self, url="http://127.0.0.1:9", generate=None, engine="local"):
         def fake(text, url=None):
             self.calls += 1
             return self.answer, {"model": "fake.gguf", "seconds": 1.0}
         return report_worker.ReportWorker(self.conn, publish=self.events.append, url=url,
                                           generate=generate or fake, clock=self.clock,
-                                          insight_wait=60, model_wait=120)
+                                          insight_wait=60, model_wait=120, engine=engine)
 
     def stored(self, sid="s1"):
         return db.get_session(self.conn, sid)
@@ -170,6 +171,58 @@ class Worker(unittest.TestCase):
         self.assertEqual(s["report_status"], "failed")
         self.assertIn("could not be built", s["report"])
 
+    def test_bedrock_engine_stores_report_and_engine(self):
+        store_session(self.conn, "s1")
+        old = report_bedrock.MODEL
+        report_bedrock.MODEL = "eu.anthropic.claude-haiku-5-5"
+        try:
+            def fake(text, url=None):
+                self.calls += 1
+                return self.answer, {"engine": "bedrock", "model": "eu.anthropic.claude-haiku-5-5",
+                                     "input_tokens": 3000, "output_tokens": 900}
+            self.worker(url=None, generate=fake, engine="bedrock").run_once()
+        finally:
+            report_bedrock.MODEL = old
+        s = self.stored()
+        self.assertEqual(s["report_status"], "ok")
+        self.assertEqual(s["report_info"]["engine"], "bedrock")
+        self.assertEqual(s["report_info"]["model"], "eu.anthropic.claude-haiku-5-5")
+        self.assertEqual(s["report_info"]["output_tokens"], 900)
+
+    def test_bedrock_engine_without_model_writes_code_sections(self):
+        store_session(self.conn, "s1")
+        old = report_bedrock.MODEL
+        report_bedrock.MODEL = None
+        try:
+            self.worker(url=None, engine="bedrock").run_once()
+        finally:
+            report_bedrock.MODEL = old
+        self.assertEqual(self.calls, 0)
+        s = self.stored()
+        self.assertEqual(s["report_status"], "failed")
+        self.assertIn("AEGIS_BEDROCK_MODEL", s["report_info"]["ai_note"])
+
+    def test_configured_engine(self):
+        saved = (os.environ.get("AEGIS_REPORT_ENGINE"), report_bedrock.MODEL, report_model.REPORT_URL)
+        try:
+            os.environ.pop("AEGIS_REPORT_ENGINE", None)
+            report_bedrock.MODEL, report_model.REPORT_URL = None, None
+            self.assertEqual(report_worker.configured_engine(), "off")
+            report_model.REPORT_URL = "http://127.0.0.1:8081"
+            self.assertEqual(report_worker.configured_engine(), "local")
+            report_bedrock.MODEL = "eu.anthropic.claude-sonnet-5-5"
+            self.assertEqual(report_worker.configured_engine(), "bedrock")     # Bedrock is the main engine
+            os.environ["AEGIS_REPORT_ENGINE"] = "local"
+            self.assertEqual(report_worker.configured_engine(), "local")       # unless chosen explicitly
+            os.environ["AEGIS_REPORT_ENGINE"] = "typo"
+            self.assertEqual(report_worker.configured_engine(), "off")
+        finally:
+            if saved[0] is None:
+                os.environ.pop("AEGIS_REPORT_ENGINE", None)
+            else:
+                os.environ["AEGIS_REPORT_ENGINE"] = saved[0]
+            report_bedrock.MODEL, report_model.REPORT_URL = saved[1], saved[2]
+
 
 class Migration(unittest.TestCase):
     def test_old_bedrock_report_moved_aside(self):
@@ -193,6 +246,7 @@ class Migration(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT bedrock_report FROM sessions WHERE session_id='s2'").fetchone()[0],
                          "# Bedrock")
         conn.close()
+
 
 
 if __name__ == "__main__":

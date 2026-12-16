@@ -544,8 +544,9 @@ function reportView(s) {
     // Fixed text (not part of the report): which parts a model wrote.
     card.append(el("p", "rnote", s.report_status === "failed"
       ? "The report model gave no usable answer, so only the sections written by code are shown."
-      : "The summary, attack phases, techniques, assessment, notes and detections are written by a local "
-        + "language model and checked by code. Everything else comes from the stored session."));
+      : "The summary, attack phases, techniques, assessment, notes and detections are written by "
+        + (info.engine === "bedrock" ? "Claude on Amazon Bedrock" : "a local language model")
+        + " and checked by code. Everything else comes from the stored session."));
     card.append(renderMarkdown(s.report));
   } else if (isLive(s)) {
     const p = el("p", "m"); p.append(icon("doc"), "Written when the session ends."); card.append(p);
