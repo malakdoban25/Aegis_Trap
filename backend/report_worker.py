@@ -6,11 +6,15 @@ For each ended shell/SFTP session without a report (most recently ended first):
 
   1. wait until the insight worker has reached every command of the session
      (at most INSIGHT_WAIT seconds; then go on with what is there);
-  2. build the brief (report_brief.py) and ask the report model once: Claude on
-     Amazon Bedrock (report_bedrock.py, the main engine since 2026-12-17) or the
-     local llama-server model (report_model.py, kept as a proof of concept);
-  3. check the answer (report_schema.validate) and render the Markdown
-     (report_render.py);
+  2. ask the report model once:
+     - Claude on Amazon Bedrock (report_bedrock.py, the main engine since 2026-12-17)
+       reads the whole stored session as JSON and writes the whole report; code
+       only defangs it and flags problems (report_bedrock.check_report);
+     - the local llama-server model (report_model.py, kept as a proof of concept)
+       reads the brief (report_brief.py) and answers in the report schema, which
+       report_schema.validate checks before report_render.py writes the Markdown;
+  3. if the model gives no usable answer, the report holds only the
+     code-written sections (report_render.py on the brief);
   4. store it (sessions.report / report_status / report_info) and publish a
      `report` event so the dashboard reloads the session.
 
@@ -145,7 +149,10 @@ class ReportWorker:
                     }.get(self.engine, "no report model is configured.")
         else:
             try:
-                answer, info = self.generate(brief["text"], url=self.url)
+                if self.engine == "bedrock":            # Claude reads the whole session, writes the report
+                    written, info = self.generate(session)
+                else:                                    # local model: brief in, checked JSON out
+                    answer, info = self.generate(brief["text"], url=self.url)
             except report_model.ModelUnavailable as e:
                 down = self._model_down.setdefault(sid, now)
                 if now - down < self.model_wait:
@@ -157,7 +164,12 @@ class ReportWorker:
                 log.warning("report model could not write %s: %s", sid, e)
                 note = f"the report model gave no answer ({e})."
             else:
-                result = report_schema.validate(answer, brief, self.techniques)
+                if self.engine == "bedrock":
+                    text, problems = report_bedrock.check_report(written, session, self.techniques)
+                    result = {"status": "partial" if problems else "ok", "report": None,
+                              "problems": problems, "markdown": text}
+                else:
+                    result = report_schema.validate(answer, brief, self.techniques)
                 if result["status"] == "failed":
                     note = "the report model's answer was not valid JSON."
                     log.warning("report model answer for %s rejected: %s", sid, result["problems"])
@@ -170,6 +182,8 @@ class ReportWorker:
         generated = datetime.datetime.now().isoformat(timespec="seconds")
         if crashed:
             markdown = f"# Threat report\n\nNot available: {note}\n"
+        elif result and result.get("markdown"):
+            markdown = result["markdown"]                # written by Claude, defanged, not rewritten
         else:
             meta = {"generated_at": generated, "ai_note": note,
                     "model": info.get("model") if info else None}
@@ -181,7 +195,7 @@ class ReportWorker:
         self._first_seen.pop(sid, None)
         self._model_down.pop(sid, None)
         log.info("report for %s: %s%s", sid, status,
-                 f" ({len(record['problems'])} item(s) dropped: {'; '.join(record['problems'][:5])})"
+                 f" ({len(record['problems'])} problem(s): {'; '.join(record['problems'][:5])})"
                  if record["problems"] else "")
         if self.publish:
             try:

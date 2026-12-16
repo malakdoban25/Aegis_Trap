@@ -176,18 +176,39 @@ class Worker(unittest.TestCase):
         old = report_bedrock.MODEL
         report_bedrock.MODEL = "eu.anthropic.claude-haiku-5-5"
         try:
-            def fake(text, url=None):
+            def fake(session):                       # Claude gets the whole stored session
                 self.calls += 1
-                return self.answer, {"engine": "bedrock", "model": "eu.anthropic.claude-haiku-5-5",
-                                     "input_tokens": 3000, "output_tokens": 900}
+                self.assertEqual([c["command"] for c in session["commands"]], [c for c, _ in MINER])
+                self.assertEqual(session["commands"][2]["response"], "saved")
+                return written, {"engine": "bedrock", "model": "eu.anthropic.claude-haiku-5-5",
+                                 "input_tokens": 3000, "output_tokens": 900}
+            written = "\n".join(["# Threat report: `s1`", "Fetched http://203.0.113.45/x/xmrig.tar.gz (#3)."]
+                                + list(report_bedrock.SECTIONS))
             self.worker(url=None, generate=fake, engine="bedrock").run_once()
         finally:
             report_bedrock.MODEL = old
         s = self.stored()
+        self.assertEqual(self.calls, 1)
         self.assertEqual(s["report_status"], "ok")
+        self.assertIn("Fetched hxxp://203.0.113[.]45/x/xmrig.tar.gz (#3).", s["report"])   # as written, defanged
         self.assertEqual(s["report_info"]["engine"], "bedrock")
         self.assertEqual(s["report_info"]["model"], "eu.anthropic.claude-haiku-5-5")
         self.assertEqual(s["report_info"]["output_tokens"], 900)
+
+    def test_bedrock_failure_falls_back_to_code_sections(self):
+        store_session(self.conn, "s1")
+        old = report_bedrock.MODEL
+        report_bedrock.MODEL = "eu.anthropic.claude-haiku-5-5"
+        try:
+            def refused(session):
+                raise report_model.ModelError("the model declined to write the report (refusal, cyber)")
+            self.worker(url=None, generate=refused, engine="bedrock").run_once()
+        finally:
+            report_bedrock.MODEL = old
+        s = self.stored()
+        self.assertEqual(s["report_status"], "failed")
+        self.assertIn("## 6. Indicators of compromise", s["report"])
+        self.assertIn("refusal", s["report_info"]["ai_note"])
 
     def test_bedrock_engine_without_model_writes_code_sections(self):
         store_session(self.conn, "s1")

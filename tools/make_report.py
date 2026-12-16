@@ -149,6 +149,7 @@ def main(argv=None):
         text = brief["text"] + "\n"
     else:
         techniques = report_schema.load_techniques()
+        text = None             # set when Claude on Bedrock wrote the whole report
         result, meta = None, {"generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
                               "ai_note": "no report model was used for this run."}
         if args.stub:
@@ -164,8 +165,8 @@ def main(argv=None):
             use_bedrock = bool(args.bedrock_model) or (
                 not args.model and report_bedrock.MODEL and engine != "local")
             try:
-                if use_bedrock:
-                    answer, info = report_bedrock.generate(brief["text"], model=args.bedrock_model)
+                if use_bedrock:     # Claude reads the whole session JSON and writes the whole report
+                    answer, info = report_bedrock.generate(session, model=args.bedrock_model)
                 else:
                     answer, info = report_model.generate(brief["text"], url=args.model, n_predict=args.n_predict)
             except (report_model.ModelUnavailable, report_model.ModelError) as e:
@@ -174,12 +175,19 @@ def main(argv=None):
             if args.save_answer:
                 with open(args.save_answer, "w", encoding="utf-8", newline="\n") as f:
                     f.write(answer)
-            result = report_schema.validate(answer, brief, techniques)
-            print(f"checks: {result['status']}", file=sys.stderr)
-            meta.update(model=info.get("model") or "report model", ai_note=None)
-        text = report_render.render(session, brief, result, meta, techniques)
-        if result and result["problems"]:
-            print("checks dropped: " + "; ".join(result["problems"]), file=sys.stderr)
+            if use_bedrock:
+                text, problems = report_bedrock.check_report(answer, session, techniques)
+                print(f"checks: {'partial' if problems else 'ok'}", file=sys.stderr)
+                if problems:
+                    print("checks flagged: " + "; ".join(problems), file=sys.stderr)
+            else:
+                result = report_schema.validate(answer, brief, techniques)
+                print(f"checks: {result['status']}", file=sys.stderr)
+                meta.update(model=info.get("model") or "report model", ai_note=None)
+        if text is None:
+            text = report_render.render(session, brief, result, meta, techniques)
+            if result and result["problems"]:
+                print("checks dropped: " + "; ".join(result["problems"]), file=sys.stderr)
     if args.out:
         with open(args.out, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)

@@ -539,14 +539,18 @@ function reportView(s) {
   if (REPORT_BADGE[s.report_status] && s.report) {
     const [cls, label] = REPORT_BADGE[s.report_status];
     const badge = el("span", `st ${cls}`, label);
-    if (s.report_status === "partial") badge.title = `${plural(dropped, "item")} removed by the checks`;
+    if (s.report_status === "partial") badge.title = info.engine === "bedrock"
+      ? `${plural(dropped, "problem")} flagged by the checks: ` + (Array.isArray(info.problems) ? info.problems : []).map(String).join("; ").slice(0, 600)
+      : `${plural(dropped, "item")} removed by the checks`;
     head.append(badge);
     // Fixed text (not part of the report): which parts a model wrote.
     card.append(el("p", "rnote", s.report_status === "failed"
       ? "The report model gave no usable answer, so only the sections written by code are shown."
-      : "The summary, attack phases, techniques, assessment, notes and detections are written by "
-        + (info.engine === "bedrock" ? "Claude on Amazon Bedrock" : "a local language model")
-        + " and checked by code. Everything else comes from the stored session."));
+      : info.engine === "bedrock"
+        ? "This whole report was written by Claude on Amazon Bedrock from the full session record. "
+          + "Code only defanged the indicators and flagged problems; it did not check the content."
+        : "The summary, attack phases, techniques, assessment, notes and detections are written by a local "
+          + "language model and checked by code. Everything else comes from the stored session."));
     card.append(renderMarkdown(s.report));
   } else if (isLive(s)) {
     const p = el("p", "m"); p.append(icon("doc"), "Written when the session ends."); card.append(p);
