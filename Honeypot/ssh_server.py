@@ -563,9 +563,10 @@ class SSHServerHandler(paramiko.ServerInterface):
             print(f"[Session] Failed to write session JSON: {e}")
         # Sent before the report starts, so the dashboard gets session_end first.
         events.emit("session_end", session_id=self.session_id, session=session_data)
-        # The threat report is written by the backend's local model (report_worker.py).
-        # The old Bedrock report is optional and off unless AEGIS_BEDROCK_REPORT=1
-        # (Malak, 2026-12-12); it runs in the background and never blocks the disconnect.
+        # The threat report is written by the backend (report_worker.py: Claude on Bedrock,
+        # or the local proof-of-concept model). This old honeypot-side Bedrock report is
+        # optional and off unless AEGIS_BEDROCK_REPORT=1 (Malak, 2026-12-12); it runs in the
+        # background and never blocks the disconnect.
         if BEDROCK_REPORT:
             threading.Thread(
                 target=_run_bedrock_report,

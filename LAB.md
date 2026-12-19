@@ -1,4 +1,4 @@
-# Lab run (Phase 4)
+# Lab run
 
 Everything runs on your laptop. The attacker script only connects to
 `127.0.0.1` unless you pass `--allow-remote` (for our own EC2 honeypot later).
@@ -31,6 +31,24 @@ Open `http://127.0.0.1:8000/` in a browser to watch the dashboard.
 If it says "Backend did not start", read the error in the backend window
 (usually port 8000 already in use or a missing package).
 
+### Optional: the AI parts
+
+Add these options to the same command (each model opens its own window):
+
+```powershell
+# Insight model: intent, effect, ATT&CK stage and danger per command
+powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1 -Model finetuning\model-Q4_K_M.gguf -LlamaServer C:\Users\malak\Report_model\llama.cpp\llama-server.exe
+
+# Threat report by Claude on Amazon Bedrock (needs aws configure; every report is billed)
+... -BedrockModel eu.anthropic.claude-sonnet-5-5
+
+# Threat report by the local proof-of-concept model (about 1-2 minutes per report on a laptop CPU)
+... -ReportModel C:\Users\malak\Report_model\models\Qwen3.5-2B-Q4_K_M.gguf
+```
+
+Without `-Model`, insights show "pending". Without a report option, the Threat report tab
+holds only the sections written by code (badge "No AI sections").
+
 ## 3. Replay scripted attacks
 
 ```powershell
@@ -53,9 +71,9 @@ recon_scanner          sent  15  5.7s  ok
 `N Ctrl+C` means a command waited forever and the script interrupted it, like a person would.
 After a run, check `Honeypot\logs\fallback_commands.log` for commands that had no handler.
 
-Note: each session triggers the Bedrock report at session end. Without
-`aws configure` it fails quickly ("Unable to locate credentials") and costs nothing;
-with credentials configured, every replayed session is a paid API call.
+Note: the honeypot itself makes no AWS call (its old Bedrock report is off unless
+`AEGIS_BEDROCK_REPORT=1`). Reports are written by the backend, and only cost money when
+started with `-BedrockModel`: then every replayed session is a paid API call.
 
 ## 4. Manual "human attacker" session
 
@@ -71,4 +89,4 @@ appear live on the dashboard. Note anything that looks wrong in `PERSONA_ISSUES.
 
 ## 5. Stop
 
-Close the two windows (or Ctrl+C in each).
+Close the windows (or Ctrl+C in each).

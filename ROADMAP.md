@@ -11,7 +11,7 @@ Ordering principle: get a thin **end-to-end slice** working early (honeypot → 
 
 - [ ] Answer Q1–Q8 below; record each answer in `CLAUDE.md`.
 - [ ] Delete the stray nested folder `Grad-LLM-Honeypot-main/` (untracked; holds an identical copy of `state_manager.py`).
-- [ ] Rewrite `README.md` and `ARCHITECTURE.md`: they still document `llm.py`, Qwen, BM25/RAG, HF tokens and `aws configure`.
+- [x] Rewrite `README.md`, `ARCHITECTURE.md` and `LAB.md` to describe the current system (done 2026-12-19).
 - [ ] Remove the leftover `graphify-out/cache` line from `.gitignore`; remove the "RAG mechanics" sentence from the Bedrock system prompt.
 - [ ] Create the AWS account and set billing alarms **before** launching anything (AWS Budgets: alerts at $5, $25, $100).
 - [ ] Collect university requirements: supervisor expectations, report template, milestones **[Q8]**.

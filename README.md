@@ -1,248 +1,128 @@
-# Aegis_Trap
+# Aegis-Trap
 
-An AI-assisted SSH honeypot. Every response the attacker sees comes from deterministic code; AI is used only to observe and report.
+An AI-assisted SSH honeypot (final-year graduation project). It pretends to be a stock
+Ubuntu 22.04 server on AWS EC2, records everything an attacker does, and uses AI to
+explain each command and to write a threat report for a security analyst.
 
-Based on Grad-LLM-Honeypot (MIT License), used with permission.
+Based on Grad-LLM-Honeypot (MIT License), used with permission. The original project let a
+language model answer the attacker; Aegis-Trap removed that and rebuilt the shell as
+deterministic code.
 
-> **Note:** the setup and architecture sections below still describe the original LLM-based pipeline and are out of date.
+## Design rules
 
-## Setup Instructions
+1. **The AI never talks to the attacker.** Every reply the attacker sees comes from
+   deterministic Python code. AI only observes and reports.
+2. **The shell is a simulation.** Nothing the attacker types is executed. Commands are
+   turned into text by Python code working on a virtual filesystem; the real machine's
+   files, processes and network are never touched.
+3. **Attacker text is hostile data.** It is escaped in logs and the dashboard, model output
+   is checked against a fixed schema, and the dashboard is never exposed to the internet.
+4. **No secrets in the repo.** AWS access comes from `aws configure` or an IAM role.
 
-### 1. Prerequisites (one-time system setup)
+## Components
 
-The honeypot runs on CPU by default and can optionally use a GPU to accelerate LLM inference.
+| Part | Where | What it does |
+|---|---|---|
+| Honeypot | `Honeypot/` | Paramiko SSH server on port 2222, simulated bash shell, virtual filesystem, SFTP uploads (stored, never run), session logs |
+| Event stream | `Honeypot/events.py` | Sends `auth`, `session_start`, `command`, `session_end` events as JSON to the backend (fire-and-forget) |
+| Backend | `backend/app.py`, `db.py` | FastAPI on 127.0.0.1:8000, SQLite storage, live updates (Server-Sent Events), session library API |
+| Insight model | `backend/insight_*.py`, `danger_floor.py` | Fine-tuned Qwen3.5-2B (GGUF, served by llama-server) labels each command: intent, effect, ATT&CK stage, danger |
+| IOC extraction | `backend/iocs.py` | Regex extraction of IPs, URLs, domains, hashes, mining pools and wallets (also inside base64) |
+| Threat report | `backend/report_worker.py`, `report_bedrock.py` | At session end, Claude on Amazon Bedrock writes a Markdown report (MITRE ATT&CK, Cyber Kill Chain). A local Qwen3.5-2B report model is kept as a proof of concept (`report_model.py`) |
+| Dashboard | `backend/static/` | Plain HTML/CSS/JS analyst console served by the backend |
+| Lab tools | `tools/` | Lab start script, scripted lab attacker, dataset and labeling tools |
 
-**Build tools (required on all platforms):**
-- **Windows:** Install [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and select the **"Desktop development with C++"** workload during install.
-- **Linux:** `sudo apt update && sudo apt install build-essential`
+Architecture and data flow: [ARCHITECTURE.md](ARCHITECTURE.md). Lab walkthrough:
+[LAB.md](LAB.md). Known differences from a real Ubuntu server:
+[PERSONA_ISSUES.md](PERSONA_ISSUES.md). Plan and status: [ROADMAP.md](ROADMAP.md).
 
-**Optional GPU acceleration:**
-- **NVIDIA (CUDA):** Install the [CUDA Toolkit 12.1](https://developer.nvidia.com/cuda-12-1-0-download-archive).
-- **AMD (ROCm):** Install ROCm from AMD's official documentation (Linux).
-- **Vulkan (cross-platform):** Install up-to-date Vulkan-capable GPU drivers.
-- **No GPU / unsupported GPU:** Skip this step and use the CPU-only install in step 4.
+**Status:** everything runs on a laptop (lab). AWS deployment (one EC2 instance) and the
+first real Bedrock report are pending; the Bedrock code is tested with a fake client only.
 
-### 2. Create Virtual Environment
+## Quick start (Windows PowerShell, repo root)
 
-Create a Python virtual environment to isolate project dependencies:
+Python 3.14 was used for testing.
 
-**Windows:**
 ```powershell
 python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt -r backend\requirements.txt
+ssh-keygen -t rsa -b 2048 -f Honeypot\server.key -N '""'
+powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1
 ```
 
-**Linux:**
-```bash
-# You may need to install the venv package first (e.g., sudo apt install python3-venv)
-python3 -m venv .venv
+Expected: two new windows ("Aegis backend", "Aegis honeypot") and
+
+```
+Backend up:  http://127.0.0.1:8000/
+Honeypot up: ssh -p 2222 ubuntu@127.0.0.1
 ```
 
-### 3. Activate Virtual Environment
+Open `http://127.0.0.1:8000/` for the dashboard, then connect from another terminal with
+`ssh -p 2222 ubuntu@127.0.0.1` (any password works; root is always refused).
 
-**Windows (PowerShell):**
+Optional extra host keys (recommended: the handshake then offers the same key types as a
+real server):
+
 ```powershell
-.venv\Scripts\Activate.ps1
+ssh-keygen -t ecdsa -b 256 -f Honeypot\server_ecdsa.key -N '""'
+ssh-keygen -t ed25519 -f Honeypot\server_ed25519.key -N '""'
 ```
 
-**Linux:**
-```bash
-source .venv/bin/activate
-```
+### With the AI parts
 
-### 4. Install Dependencies
-
-First, ensure pip is up to date:
-
-**Windows:**
 ```powershell
-python -m pip install --upgrade pip
+# Insight model (needs llama.cpp's llama-server, commit 63e22e63b, and the fine-tuned GGUF)
+powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1 -Model finetuning\model-Q4_K_M.gguf -LlamaServer C:\path\to\llama-server.exe
+
+# Threat report by Claude on Amazon Bedrock (needs aws configure; every report is billed)
+... -BedrockModel eu.anthropic.claude-sonnet-5-5
+
+# Threat report by the local proof-of-concept model instead
+... -ReportModel C:\path\to\Qwen3.5-2B-Q4_K_M.gguf
 ```
 
-**Linux:**
-```bash
-python3 -m pip install --upgrade pip
-```
+Without `-Model`, insights stay "pending". Without `-BedrockModel` or `-ReportModel`, the
+report holds only the sections written by code.
 
-Then install `llama-cpp-python` with the backend that matches your hardware, followed by the remaining dependencies.
+## Environment variables
 
-**CPU only (default — works everywhere):**
-```bash
-pip install llama-cpp-python huggingface-hub paramiko rank_bm25 boto3
-```
+| Variable | Used by | Meaning |
+|---|---|---|
+| `AEGIS_EVENT_URL` | honeypot | Backend event URL, e.g. `http://127.0.0.1:8000/events`. Unset = no live events |
+| `AEGIS_MODEL_PATH` | backend | Insight model GGUF (its hash identifies the model). Unset = insights stay pending |
+| `AEGIS_LLAMA_URL` | backend | Insight llama-server URL (default `http://127.0.0.1:8080`) |
+| `AEGIS_REPORT_ENGINE` | backend | `bedrock`, `local` or `off`. Unset: bedrock if `AEGIS_BEDROCK_MODEL` is set, else local if `AEGIS_REPORT_URL` is set, else off |
+| `AEGIS_BEDROCK_MODEL` | backend | EU inference profile, e.g. `eu.anthropic.claude-sonnet-5-5`. No default (no call, no cost) |
+| `AEGIS_BEDROCK_REGION` | backend | Default `eu-central-1` |
+| `AEGIS_REPORT_URL` | backend | Local report llama-server, e.g. `http://127.0.0.1:8081` |
+| `AEGIS_DB_PATH` | backend | SQLite file (default `backend/aegis.db`) |
+| `AEGIS_BEDROCK_REPORT` | honeypot | `1` turns on the old honeypot-side Bedrock report (off by default) |
 
-**NVIDIA GPU (CUDA):**
-```bash
-# Linux:               export CMAKE_ARGS="-DGGML_CUDA=on"
-# Windows (PowerShell): $env:CMAKE_ARGS = "-DGGML_CUDA=on"
-pip install llama-cpp-python --force-reinstall --no-cache-dir
-pip install huggingface-hub paramiko rank_bm25 boto3
-```
+## Tests
 
-**AMD GPU (ROCm, Linux) or Vulkan (cross-platform):**
-```bash
-# ROCm (Linux):         export CMAKE_ARGS="-DGGML_HIPBLAS=on"
-# Vulkan (Linux):       export CMAKE_ARGS="-DGGML_VULKAN=on"
-# Vulkan (Windows PS):  $env:CMAKE_ARGS = "-DGGML_VULKAN=on"
-pip install llama-cpp-python --force-reinstall --no-cache-dir
-pip install huggingface-hub paramiko rank_bm25 boto3
-```
-If a GPU build fails, fall back to the **CPU only** command above.
-
-### 5. Configure AWS Bedrock (optional — for analyst reports)
-
-Install AWS CLI v2: https://awscli.amazonaws.com/AWSCLIV2.msi (Windows) or https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html (Linux)
-
-Then run once:
-```bash
-aws configure
-```
-Enter your IAM user access key ID, secret key, and region `eu-central-1`. Use IAM user keys (not root) — the model access page is retired and models auto-enable on first invocation. If skipped, the honeypot runs normally but post-session reports are not generated.
-
-The Bedrock analyzer uses the verified `eu.anthropic.claude-sonnet-4-6` inference profile by default. Newer Claude models require a geo/global inference profile ID (`eu.anthropic...`, `us.anthropic...`, `au.anthropic...`, or `global.anthropic...`) rather than the bare `anthropic...` model ID.
-
-### 6. Generate SSH Server Key (one-time)
-
-Required before first run:
-
-```bash
-ssh-keygen -t rsa -b 2048 -f Honeypot/server.key -N ""
-```
-
-### 7. Run the SSH Server
-
-Set HF token persistently (one-time setup, required to download the private model):
-
-**Windows:**
 ```powershell
-setx HF_TOKEN "your_huggingface_token_here"
+.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-**Linux:**
-```bash
-echo 'export HF_TOKEN="your_huggingface_token_here"' >> ~/.bashrc
-source ~/.bashrc
-```
+Includes a golden snapshot of 1,230 shell commands (`tools/golden.py`). SSH-layer tests
+skip unless paramiko and `Honeypot/server.key` exist.
 
-On first run the model downloads and caches locally (~986MB, one-time only).
-Every subsequent run loads from cache instantly.
+## Logs and data
 
-Start the honeypot SSH server:
+- `Honeypot/logs/`: `auth.log`, `sessions/*.json` (raw archive; `tools/rebuild_db.py`
+  rebuilds the database from it), `uploads/` (SFTP files by SHA-256), `fallback_commands.log`
+  (commands with no handler), `download_requests.log`.
+- `backend/aegis.db`: the session library (SQLite).
+- `insight_data/`: the labeled command dataset for the insight model.
+- `finetuning/` (not in git): notebooks, results and the GGUF model.
 
-**Windows:**
-```powershell
-cd Honeypot && python main.py
-```
-
-**Linux:**
-```bash
-cd Honeypot && python3 main.py
-```
-
-The server will start listening on `localhost:2222` by default.
-
-### 8. Connect via SSH
-
-Connect to the honeypot using SSH:
-
-```bash
-ssh -p 2222 anyuser@localhost
-```
-
-**Connection Details:**
-- **Host:** localhost
-- **Port:** 2222
-- **Username:** any username (e.g., root, admin, user)
-- **Password:** any password (all credentials accepted)
-
-## New Features
-
-### Enhanced Realism
-- **Plain Terminal Output:** LLM responses no longer contain markdown code fences - outputs appear exactly as they would in a real SSH terminal
-- **Deterministic OS Persona:** System fingerprinting commands (`uname`, `hostname`, `whoami`, `id`, `/etc/os-release`, `/etc/passwd`) return consistent, realistic Ubuntu 22.04 outputs
-- **Stateful Virtual Filesystem:** Full support for file content storage with `cat`, `echo >`, and `echo >>` commands
-
-### Improved Logging
-- **Attacker IP Tracking:** Session logs now include attacker IP address in filename and session header
-- **Per-Command Timestamps:** Every command and response is timestamped (ISO 8601 format)
-- **Session Metadata:** Logs include start time, username, and attacker IP:port
-- **Authentication Log:** Enhanced `logs/auth.log` includes IP addresses and timestamps
-
-### Security Analysis
-- **Automated Post-Session Analysis:** AWS Bedrock (Claude Sonnet 4.6) generates a structured analyst report per session on disconnect
-- **Report covers:** credential spray analysis, attack timeline, MITRE ATT&CK mapping, IOCs, intent classification, risk assessment
-- **Non-blocking:** report generation runs in a background thread; session JSON is written atomically regardless of Bedrock availability
-
-### Thread Safety
-- **Concurrent Session Support:** Thread-safe LLM inference prevents race conditions during multi-user sessions
-
-## Manual Test Checklist
-
-### Basic Connection Test
-```bash
-ssh -p 2222 testuser@localhost
-```
-
-### File System Operations
-```bash
-ls
-pwd
-touch note.txt
-ls
-echo "abc" > note.txt
-cat note.txt
-echo "def" >> note.txt
-cat note.txt
-```
-
-### Fingerprinting Commands
-```bash
-uname -a
-hostname
-whoami
-id
-cat /etc/os-release
-cat /etc/passwd
-```
-
-### Post-Session Verification
-After disconnecting, verify:
-1. `logs/auth.log` has entries for every auth attempt (including brute-force failures)
-2. `logs/sessions/<IP>_<TIMESTAMP>.json` exists and contains credential history + full transcript
-3. `logs/reports/<IP>_<TIMESTAMP>_report.md` contains Bedrock analyst report (if AWS configured)
-
-### Expected Behavior
-- All commands execute without markdown formatting in output
-- `cat note.txt` returns the content written by `echo` commands
-- System commands (uname, hostname, etc.) return identical output across sessions
-- No crashes or mixed outputs during concurrent sessions
-
-## Project Structure
+## Repository layout
 
 ```
-Honeypot/
-├── main.py                  # Entry point
-├── ssh_server.py            # SSH server with Paramiko, session handling
-├── llm.py                   # LLM wrapper with thread-safe inference
-├── state_manager.py         # Command interception, OS persona, prompt building
-├── vfs.py                   # Virtual filesystem with file content storage
-├── bedrock_analyzer.py      # Post-session Bedrock analyst report generator
-├── server.key.pub           # SSH server public key
-└── logs/
-    ├── auth.log             # All auth attempts globally (Cowrie-style)
-    ├── sessions/            # Per-session JSON records
-    └── reports/             # Bedrock analyst reports (markdown)
+Honeypot/        SSH server, simulated shell (state_manager.py + tool modules), VFS, SFTP, events
+backend/         FastAPI app, SQLite, insight worker, IOC extraction, report worker, dashboard
+tools/           lab_start.ps1, lab_attacker.py, lab_playbooks.py, dataset/labeling scripts
+tests/           unittest suite and golden outputs
+insight_data/    commands, labels, labeling prompt, reviews
+testing/         manual test scenarios for testers
 ```
-
-## Architecture
-
-1. **SSH Layer** ([ssh_server.py](Honeypot/ssh_server.py)): Paramiko-based server accepts all credentials, spawns per-session threads, creates an isolated VFS per session
-2. **Command Processing** ([state_manager.py](Honeypot/state_manager.py)): Five-tier routing — (1) hardcoded OS persona (uname, id, /proc, lscpu, etc.), (2) dynamic responses (uptime, ps, history, curl/wget), (3) privilege simulation (sudo/su/shadow), (4) VFS operations (cd, ls, find, cat, echo, mkdir, rm, cp, mv), (5) LLM fallback
-3. **Virtual Filesystem** ([vfs.py](Honeypot/vfs.py)): In-memory filesystem seeded with realistic Ubuntu 22.04 directory tree; per-session, discarded on disconnect
-4. **LLM Inference** ([llm.py](Honeypot/llm.py)): Thread-safe BidoShafie/honeypot-qwen2.5-1.5b model (Qwen2.5-1.5b-Instruct Q4_K_M GGUF) generates terminal responses for unhandled commands via a five-stage pipeline:
-   1. **BM25 RAG retrieval** — score the incoming command against all 1,652 dataset entries (tokenized on whitespace + path separators, list form so term frequency is used) via `rank_bm25.BM25Okapi.get_scores()`; pick the top-1 match (tie-break by shorter input)
-   2. **Prompt assembly** — instruction header + persona block (hostname, private IP, instance, CPU, OS, kernel, user, cwd) + retrieved example injected as an in-context demonstration + the final `$ {command}` line
-   3. **KV prefix cache reuse** — `LlamaRAMCache` (2 GiB) wired in via `Llama.set_cache()` automatically detects the longest token-prefix shared with prior cached prompts and skips prefill on it. The instruction + hardcoded persona fields (everything up to `User:`) are byte-identical across all calls and therefore prefilled exactly once; subsequent commands at the same `(user, cwd)` reuse even more of the prefix. Greedy decoding makes output bit-identical to cold evaluation.
-   4. **Greedy generation** — serialized through an `inference_lock`. `temperature=0.0`, `top_p=1.0`, `repeat_penalty=1.1`, `max_tokens=512`, with stop sequences (`"\n$ "`, `"\nubuntu@"`, `"\n\n\n"`) to cut off fabricated next-turn shell prompts.
-   5. **Response cleaning** — truncate at the first stop-token, drop any line beginning with `$ ` (fabricated continuation), strip markdown code fences, return plain terminal text.
-5. **Logging & Analysis** ([bedrock_analyzer.py](Honeypot/bedrock_analyzer.py)): Session transcript accumulated in-memory, written as structured JSON on disconnect (`logs/sessions/`). AWS Bedrock (Claude Sonnet 4.6, temperature=0) generates a 9-section analyst report (`logs/reports/`) in a background thread. `auth.log` retains all auth attempts globally.
-
