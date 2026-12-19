@@ -1,6 +1,6 @@
 # Aegis-Trap Roadmap
 
-Status snapshot: 2026-10-24 (Phases 1–3 updated 2026-10-27; Phase 3 and 5.4 updated 2026-11-11, incl. section 15; Phases 5 and 7 updated 2026-12-19). Hard deadline: discussion Jan/Feb 2027 (~13 weeks).
+Status snapshot: 2026-10-24 (Phases 1–3 updated 2026-10-27; Phase 3 and 5.4 updated 2026-11-11, incl. section 15; Phases 5 and 7 updated 2026-12-19). Hard deadline: discussion expected 20–24 January 2027 (not confirmed). AWS account planned for early to mid January 2027.
 Items marked **[Qn]** wait on a decision (questions at the end). Everything else can start now.
 
 Ordering principle: get a thin **end-to-end slice** working early (honeypot → live events → stub insights → dashboard → report), then deepen each part. The insight model is the biggest schedule risk, so the rest of the pipeline must not wait for it.
@@ -97,7 +97,7 @@ Spec: CLAUDE.md "Insight model (analyzer)" (Malak's analyzer spec, decided 2026-
 - [x] **5.6 Fine-tuning** (done 2026-11-30 on RunPod RTX 4090, not free Colab/Kaggle; 2B deployed by the pre-registered latency rule; details and all numbers in CLAUDE.md "Fine-tuning process") (weeks 6–7): Unsloth bf16 LoRA on free Colab/Kaggle, `transformers` v5, loss on assistant reply only, thinking off; export GGUF; check the inference chat template matches training. 2–3 runs max.
 - [x] **5.7 Integration and final evaluation** (done except AWS latency: `backend/insight_model.py` + danger floor, lab chain verified 2026-12-11; floor v1 test: danger acc 0.845 → 0.908, critical 0/18 → 13/18) (weeks 8–9): plug the GGUF into the 5.2 slot; fine-tuned vs base on the same test set; prompt-injection tests (instructions inside commands, fake JSON, long inputs); latency on the target instance; results chapter.
 
-- [ ] **5.8 Open** (from the 2026-12-06 meeting summary): validate danger floor v1.1/v1.2 on fresh lab sessions; hand audit of ~50 test rows for an intent/effect accuracy figure; latency on the real EC2 instance with explicit llama.cpp threads; optional data v2 + retrain (high-vs-critical rule, injection examples, strip shell comments before inference).
+- [ ] **5.8 Open** (from the 2026-12-06 meeting summary): validate danger floor v1.1/v1.2 on fresh lab sessions; hand audit of ~50 test rows for an intent/effect accuracy figure; latency on the real EC2 instance with explicit llama.cpp threads; strip shell comments before inference (code only); "model interpretation" label in the dashboard. Model stays v1 (Malak, 2026-12-19): data v2 + retrain is future work.
 
 ## Phase 6 — Dashboard (weeks 5–9) **[Q2]**
 
