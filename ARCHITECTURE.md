@@ -140,7 +140,7 @@ tunnel (`ssh -L 8000:127.0.0.1:8000 …`).
 | Decision | Reason | Rejected |
 |---|---|---|
 | Deterministic replies, no LLM answering attackers | Repeatable, testable, cannot be prompt-injected or leak | LLM fallback (the original project) |
-| Simulated shell instead of a real container | Nothing to escape from; full control of what the attacker sees | Real shell / container |
+| Simulated shell instead of a real container | Full control of what the attacker sees; every reply is repeatable and testable | Real shell / container |
 | HTTP events + SQLite on the same instance | Simple, free, searchable | Elasticsearch (needs several GB RAM), RDS/DynamoDB (cost) |
 | Fine-tuned 2B model for per-command insight | Fast enough on CPU (p50 about 6 s) and far better than the base model | 4B (too slow on CPU, p50 14.7 s), rules only |
 | Danger floor after the model | Catches dangerous commands the model under-rates | Trusting the model alone |
