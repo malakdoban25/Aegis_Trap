@@ -62,7 +62,7 @@ You need the project code on your laptop (Windows, PowerShell). If you already r
 
 - Only test against `127.0.0.1` (your own laptop). Never point these commands or tools at any other machine.
 - All IPs and domains in the commands (`203.0.113.x`, `198.51.100.x`, `*.example`) are reserved for documentation: they belong to nobody. The honeypot never really downloads or runs anything; it only prints text.
-- At the end of each session you will see this in the "Aegis honeypot" window: `Bedrock invocation failed ... Unable to locate credentials`. That is expected (no AWS account is set up) and costs nothing.
+- Do not test the AI threat report: it is written by Claude on Amazon Bedrock and every report costs money, so Malak tests it. Start the lab without `-BedrockModel`, and do not run `aws configure` or set `AEGIS_BEDROCK_MODEL` / `AEGIS_BEDROCK_REPORT`. When a session ends, the Threat report tab shows only the parts written by code, with the badge "No AI sections". That is expected: do not report it. Do report anything wrong in those code-written parts (session overview, logins, indicators).
 
 ---
 
