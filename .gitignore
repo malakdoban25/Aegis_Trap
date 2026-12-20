@@ -4,3 +4,17 @@ backend/geoip/
 .venv/
 backend/attack/
 report_runs/
+
+# Not for GitHub
+__pycache__/
+*.pyc
+finetuning/
+*.gguf
+*.key
+*.docx
+*.pdf
+*.zip
+ROADMAP.md
+insight_data/label_batches/
+insight_data/labels/
+insight_data/reviews/

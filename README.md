@@ -34,7 +34,7 @@ deterministic code.
 
 Architecture and data flow: [ARCHITECTURE.md](ARCHITECTURE.md). Lab walkthrough:
 [LAB.md](LAB.md). Known differences from a real Ubuntu server:
-[PERSONA_ISSUES.md](PERSONA_ISSUES.md). Plan and status: [ROADMAP.md](ROADMAP.md).
+[PERSONA_ISSUES.md](PERSONA_ISSUES.md).
 
 **Status:** everything runs on a laptop (lab). AWS deployment (one EC2 instance) and the
 first real Bedrock report are pending; the Bedrock code is tested with a fake client only.
@@ -114,7 +114,8 @@ skip unless paramiko and `Honeypot/server.key` exist.
   (commands with no handler), `download_requests.log`.
 - `backend/aegis.db`: the session library (SQLite).
 - `insight_data/`: the labeled command dataset for the insight model.
-- `finetuning/` (not in git): notebooks, results and the GGUF model.
+- `finetuning/` (not in git): the fine-tuned GGUF. Download `model-Q4_K_M.gguf` from the Hugging Face
+  page Malak sends and put it at `finetuning/model-Q4_K_M.gguf`.
 
 ## Repository layout
 
