@@ -4,7 +4,9 @@ An AI-assisted SSH honeypot (final-year graduation project). It pretends to be a
 Ubuntu 22.04 server on AWS EC2, records everything an attacker does, and uses AI to
 explain each command and to write a threat report for a security analyst.
 
-Based on Grad-LLM-Honeypot (MIT License), used with permission. The original project let a
+**Setting it up on your laptop? Follow [SETUP.md](SETUP.md).**
+
+Based on Grad-LLM-Honeypot by Abdelrahman Shafie (MIT License), used with permission. The original project let a
 language model answer the attacker; Aegis-Trap removed that and rebuilt the shell as
 deterministic code.
 
@@ -124,6 +126,9 @@ Honeypot/        SSH server, simulated shell (state_manager.py + tool modules), 
 backend/         FastAPI app, SQLite, insight worker, IOC extraction, report worker, dashboard
 tools/           lab_start.ps1, lab_attacker.py, lab_playbooks.py, dataset/labeling scripts
 tests/           unittest suite and golden outputs
-insight_data/    commands, labels, labeling prompt, reviews
-testing/         manual test scenarios for testers
+insight_data/    commands, labels, labeling prompt
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). It keeps the copyright notice of the original project.
