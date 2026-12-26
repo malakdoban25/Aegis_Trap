@@ -20,7 +20,7 @@ Output: insight_data/dataset.jsonl (or train.jsonl + test.jsonl), one row per li
 `meta` is for dedup, balancing and the split; the notebook removes it before training.
 Review fields (review, labeler_label, review_note) stay only in labeled.jsonl.
 
-family: recomputed with extract_commands.family (fixed 2026-11-16, so `sudo -l`
+family: recomputed with family() below (fixed 2026-11-16, so `sudo -l`
 is "sudo", not "-l"); labeled.jsonl keeps the older tags.
 source: one name per command, most trustworthy first: captured (dataset from the
 real EC2 server) > code (handled by the honeypot / golden tests) > lab-tester
@@ -39,15 +39,15 @@ import json
 import math
 import os
 import random
+import re
+import shlex
 import sys
 from collections import Counter, defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
-sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from insight_schema import DANGERS, KEYS, PROMPT_VERSION, STAGES, SYSTEM_PROMPT, validate  # noqa: E402
-from extract_commands import family  # noqa: E402
 
 DATA = os.path.join(ROOT, "insight_data")
 LABELED = os.path.join(DATA, "labeled.jsonl")
@@ -63,6 +63,111 @@ META_KEYS = ("id", "source", "family", "prompt_version")
 SOURCE_ORDER = (("dataset_original", "captured"), ("dataset", "captured"),
                 ("code", "code"), ("golden", "code"), ("tester", "lab-tester"),
                 ("playbook", "synthetic"), ("curated", "synthetic"))
+
+
+_WRAPPERS = {"sudo", "nohup", "time", "env", "nice", "timeout", "exec", "command", "builtin"}
+_SUBCOMMAND_TOOLS = {"systemctl", "service", "apt", "apt-get", "dpkg", "ip", "git", "docker",
+                     "crontab", "openssl", "journalctl", "ufw", "iptables", "useradd", "usermod",
+                     "passwd", "chattr", "history", "kill", "pkill", "tar", "ssh-keygen"}
+_FILE_TOOLS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "awk", "sed", "ls",
+               "stat", "file", "strings", "wc", "rm", "cp", "mv", "chmod", "chown", "touch",
+               "find", "echo", "base64", "shred", "truncate"}
+
+
+def _segments(command):
+    """Split on ; && || | outside quotes (2026-11-11: the old regex split inside
+    quoted strings, so `echo '* * * * * curl … | sh' | crontab -` gave families
+    made of quote and URL fragments). Subshell/group brackets are dropped."""
+    out, buf, quote, i = [], [], None, 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            buf.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(command):
+                buf.append(command[i + 1])
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch == "\\" and i + 1 < len(command):
+            buf.append(command[i:i + 2])
+            i += 1
+        elif ch in "'\"":
+            quote = ch
+            buf.append(ch)
+        elif command.startswith(("&&", "||"), i) or ch in ";|":
+            out.append("".join(buf))
+            buf = []
+            i += 1 if command.startswith(("&&", "||"), i) else 0
+        else:
+            buf.append(ch)
+        i += 1
+    out.append("".join(buf))
+    cleaned = []
+    for seg in out:
+        seg = seg.strip().lstrip("({`").lstrip("$(").rstrip(")}`").strip()
+        if seg:
+            cleaned.append(seg)
+    return cleaned
+
+
+def _base_and_args(segment):
+    try:
+        tokens = shlex.split(segment)
+    except ValueError:
+        tokens = segment.split()
+    while tokens and (tokens[0] in _WRAPPERS or re.match(r"^\w+=", tokens[0])
+                      or (tokens[0].startswith("-") and len(tokens) > 1)):
+        tokens = tokens[1:]
+    if not tokens:
+        return "", []
+    return os.path.basename(tokens[0]), tokens[1:]
+
+
+def _fallback_tag(segment):
+    """Tag for a segment that reduces to a bare flag or to nothing (2026-11-16:
+    `sudo -l` was tagged "-l", `HISTFILE=/dev/null` "empty", `D=$(mktemp -d)` "-d").
+    Order: command inside $(...), then the wrapper, then the assigned variable."""
+    try:
+        tokens = shlex.split(segment)
+    except ValueError:
+        tokens = segment.split()
+    inner = re.search(r"\$\((\w[\w.-]*)", segment)
+    if inner:
+        return inner.group(1)
+    wrappers = [t for t in tokens if t in _WRAPPERS]
+    if wrappers:
+        return wrappers[0]
+    assign = re.match(r"^(\w+)=", tokens[0]) if tokens else None
+    if assign:
+        return "assign:" + assign.group(1)
+    return ""
+
+
+def family(command):
+    """Best-effort family tag: base[:detail] per segment, joined with '+' for chains."""
+    parts = []
+    for segment in _segments(command.strip()):
+        base, args = _base_and_args(segment)
+        if not base or base.startswith("-"):
+            tag = _fallback_tag(segment)
+            if tag and tag not in parts:
+                parts.append(tag)
+            continue
+        # quoted strings, URLs and addresses are content, not a family detail
+        # (also redirections like 2>/dev/null and $(...) fragments)
+        positional = [a for a in args if not a.startswith("-") and " " not in a and "://" not in a
+                      and not re.match(r"^\d*[<>&]", a) and "$(" not in a and "`" not in a]
+        detail = ""
+        if base in _SUBCOMMAND_TOOLS and positional:
+            detail = positional[0].rstrip(")")
+        elif base in _FILE_TOOLS:
+            paths = [a for a in positional if "/" in a or a.startswith(".") or a.startswith("~")]
+            if paths:
+                detail = paths[-1].rstrip("/")
+        tag = f"{base}:{detail}" if detail else base
+        if tag not in parts:
+            parts.append(tag)
+    return "+".join(parts[:4]) or "empty"
 
 
 def read_jsonl(path):
