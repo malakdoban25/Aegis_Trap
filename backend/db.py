@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     report         TEXT,     -- its Markdown (also when failed: the code-written sections)
     geo            TEXT,     -- geo.lookup() result as JSON; NULL: no GeoIP database yet
     report_info    TEXT,     -- JSON: model, timings, what the checks dropped
-    bedrock_status TEXT,     -- optional Bedrock report from the honeypot (AEGIS_BEDROCK_REPORT=1)
+    bedrock_status TEXT,     -- old honeypot-side Bedrock report (removed 2026-12-26), kept for older databases
     bedrock_report TEXT
 );
 CREATE TABLE IF NOT EXISTS auth_attempts (
@@ -165,7 +165,7 @@ def store_event(conn, event: dict, geolocate=None) -> None:
             _add_transfer(conn, sid, event)
         elif etype == "session_end":
             _store_session_end(conn, sid, event.get("session") or {})
-        elif etype == "report":     # only the honeypot's optional Bedrock report arrives as an event
+        elif etype == "report":     # old honeypot-side Bedrock report (removed 2026-12-26); nothing sends it now
             conn.execute("UPDATE sessions SET bedrock_status = ?, bedrock_report = ? WHERE session_id = ?",
                          (event.get("status"), event.get("report"), sid))
         if geolocate and etype in ("auth", "session_start", "session_end"):

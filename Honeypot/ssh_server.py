@@ -4,7 +4,6 @@ from datetime import datetime, timedelta
 import events
 import persona_clock
 import sftp_server
-from bedrock_analyzer import generate_report
 from state_manager import (create_session_vfs, get_response, answer_prompt, PASSWORD_SENTINEL,
                            sudo_non_interactive, BANNER_PROCESSES,
                            EXIT_SENTINEL, LINE_SENTINEL)
@@ -45,7 +44,6 @@ HOST_KEYS = _load_host_keys()
 LOGS_DIR = "logs"
 AUTH_LOG = os.path.join(LOGS_DIR, "auth.log")
 SESSIONS_DIR = os.path.join(LOGS_DIR, "sessions")
-REPORTS_DIR = os.path.join(LOGS_DIR, "reports")
 
 AUTH_LOG_LOCK = threading.Lock()
 
@@ -315,22 +313,6 @@ def _readline_echo(channel, prompt: str, history: list | None = None,
                 channel.send(f"\x1b[{move_back}D")
 
 
-BEDROCK_REPORT = os.environ.get("AEGIS_BEDROCK_REPORT") == "1"   # off by default (uses AWS credits)
-
-
-def _run_bedrock_report(session_data: dict) -> None:
-    """Run Bedrock analysis in a background thread and send the result to the
-    dashboard (a failure is sent too, so it stops waiting); never raises."""
-    sid = session_data.get("session_id", "unknown")
-    report = None
-    try:
-        report = generate_report(session_data, REPORTS_DIR)
-    except Exception as e:
-        print(f"[Bedrock Analyzer] unhandled error for {sid}: {e}")
-    events.emit("report", session_id=sid, timestamp=datetime.now().isoformat(),
-                status="ok" if report else "failed", report=report)
-
-
 def _write_auth_log(timestamp: str, ip: str, username: str, password: str, result: str) -> None:
     """Append a single line to the global auth.log (Cowrie-style)."""
     with AUTH_LOG_LOCK:
@@ -561,18 +543,8 @@ class SSHServerHandler(paramiko.ServerInterface):
             print(f"[Session] Wrote {session_json_path}")
         except OSError as e:
             print(f"[Session] Failed to write session JSON: {e}")
-        # Sent before the report starts, so the dashboard gets session_end first.
         events.emit("session_end", session_id=self.session_id, session=session_data)
-        # The threat report is written by the backend (report_worker.py: Claude on Bedrock,
-        # or the local proof-of-concept model). This old honeypot-side Bedrock report is
-        # optional and off unless AEGIS_BEDROCK_REPORT=1 (Malak, 2026-12-12); it runs in the
-        # background and never blocks the disconnect.
-        if BEDROCK_REPORT:
-            threading.Thread(
-                target=_run_bedrock_report,
-                args=(session_data,),
-                daemon=True,
-            ).start()
+        # The threat report is written by the backend (report_worker.py), not here.
         self.event.set()
 
     def handle_shell(self):
@@ -920,7 +892,6 @@ def start_ssh_server():
     # Ensure logs directory layout exists
     os.makedirs(LOGS_DIR, exist_ok=True)
     os.makedirs(SESSIONS_DIR, exist_ok=True)
-    os.makedirs(REPORTS_DIR, exist_ok=True)
 
     try:
         server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

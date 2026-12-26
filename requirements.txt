@@ -2,4 +2,3 @@
 # All attacker-facing responses are deterministic; no local model is loaded.
 
 paramiko==5.1.0    # SSH server implementation (tested 2026-10-23, Python 3.14)
-boto3              # AWS Bedrock post-session analyst reports (optional)

@@ -71,8 +71,7 @@ recon_scanner          sent  15  5.7s  ok
 `N Ctrl+C` means a command waited forever and the script interrupted it, like a person would.
 After a run, check `Honeypot\logs\fallback_commands.log` for commands that had no handler.
 
-Note: the honeypot itself makes no AWS call (its old Bedrock report is off unless
-`AEGIS_BEDROCK_REPORT=1`). Reports are written by the backend, and only cost money when
+Note: the honeypot itself makes no AWS call. Reports are written by the backend, and only cost money when
 started with `-BedrockModel`: then every replayed session is a paid API call.
 
 ## 4. Manual "human attacker" session

@@ -9,8 +9,7 @@ Rebuilt commands have no insight yet; the backend's insight worker analyzes
 them (IOCs, session summary) the next time it runs, or within a few seconds
 if it is running now.
 
-Reports are not restored (their file names don't carry the session ID); the
-backups stay in Honeypot/logs/reports/.
+Reports are not restored.
 """
 
 import glob

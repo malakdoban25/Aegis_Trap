@@ -96,7 +96,6 @@ report holds only the sections written by code.
 | `AEGIS_BEDROCK_REGION` | backend | Default `eu-central-1` |
 | `AEGIS_REPORT_URL` | backend | Local report llama-server, e.g. `http://127.0.0.1:8081` |
 | `AEGIS_DB_PATH` | backend | SQLite file (default `backend/aegis.db`) |
-| `AEGIS_BEDROCK_REPORT` | honeypot | `1` turns on the old honeypot-side Bedrock report (off by default) |
 
 ## Tests
 
