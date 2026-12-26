@@ -117,7 +117,9 @@ skip unless paramiko and `Honeypot/server.key` exist.
   evaluates it, and converts it to GGUF. It is set up for the 4B run; the deployed model is its
   second run, `MODEL_NAME = "unsloth/Qwen3.5-2B"` (3 epochs, learning rate 2e-4).
 - `finetuning/model-Q4_K_M.gguf`: the fine-tuned model itself. It is not in git because of its size
-  (1.3 GB): get it from the author, or build it with the notebook.
+  (1.3 GB). Download it from
+  [Hugging Face](https://huggingface.co/MalakDoban/aegis-trap-insight-2b) and put it at that path.
+  SHA-256: `41ad93f1eb9d68bf53ba464637bc2f913cfa0029f312154c14eb817e340b4123`
 
 ## Repository layout
 
