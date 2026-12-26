@@ -113,8 +113,11 @@ skip unless paramiko and `Honeypot/server.key` exist.
   (commands with no handler), `download_requests.log`.
 - `backend/aegis.db`: the session library (SQLite).
 - `insight_data/`: the labeled command dataset for the insight model.
-- `finetuning/` (not in git): the fine-tuned GGUF. Download `model-Q4_K_M.gguf` from the Hugging Face
-  page Malak sends and put it at `finetuning/model-Q4_K_M.gguf`.
+- `finetuning/aegis_finetune_qwen35.ipynb`: the notebook that fine-tunes the insight model (LoRA),
+  evaluates it, and converts it to GGUF. It is set up for the 4B run; the deployed model is its
+  second run, `MODEL_NAME = "unsloth/Qwen3.5-2B"` (3 epochs, learning rate 2e-4).
+- `finetuning/model-Q4_K_M.gguf`: the fine-tuned model itself. It is not in git because of its size
+  (1.3 GB): get it from the author, or build it with the notebook.
 
 ## Repository layout
 
@@ -124,6 +127,7 @@ backend/         FastAPI app, SQLite, insight worker, IOC extraction, report wor
 tools/           lab_start.ps1, lab_attacker.py, lab_playbooks.py, dataset/labeling scripts
 tests/           unittest suite and golden outputs
 insight_data/    commands, labels, labeling prompt
+finetuning/      fine-tuning notebook (the model file is not in git)
 ```
 
 ## License

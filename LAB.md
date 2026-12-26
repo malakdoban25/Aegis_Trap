@@ -37,13 +37,13 @@ Add these options to the same command (each model opens its own window):
 
 ```powershell
 # Insight model: intent, effect, ATT&CK stage and danger per command
-powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1 -Model finetuning\model-Q4_K_M.gguf -LlamaServer C:\Users\malak\Report_model\llama.cpp\llama-server.exe
+powershell -ExecutionPolicy Bypass -File tools\lab_start.ps1 -Model finetuning\model-Q4_K_M.gguf -LlamaServer C:\path\to\llama-server.exe
 
 # Threat report by Claude on Amazon Bedrock (needs aws configure; every report is billed)
 ... -BedrockModel eu.anthropic.claude-sonnet-5-5
 
 # Threat report by the local proof-of-concept model (about 1-2 minutes per report on a laptop CPU)
-... -ReportModel C:\Users\malak\Report_model\models\Qwen3.5-2B-Q4_K_M.gguf
+... -ReportModel C:\path\to\Qwen3.5-2B-Q4_K_M.gguf
 ```
 
 Without `-Model`, insights show "pending". Without a report option, the Threat report tab
